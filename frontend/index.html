@@ -128,6 +128,16 @@
           <div class="panel-title">Road closures</div>
           <div class="events" id="events"><div class="empty-note">No road closures in this scenario</div></div>
         </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <span class="panel-title">Station placement</span>
+            <span class="panel-note" id="spStatus"></span>
+          </div>
+          <p class="panel-desc">Estimate demand coverage of the current layout and propose relocating stations to improve coverage without overloading the vans.</p>
+          <button class="btn" id="spRunBtn" type="button">Optimize station placement</button>
+          <div class="sp-result" id="spResult" hidden></div>
+        </section>
       </aside>
     </main>
   </div>

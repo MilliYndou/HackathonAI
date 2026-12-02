@@ -1499,6 +1499,60 @@
     }
   }
 
+  async function runStationPlacement() {
+    const button = $("#spRunBtn");
+    const resultEl = $("#spResult");
+    const statusEl = $("#spStatus");
+    if (button) button.disabled = true;
+    if (statusEl) statusEl.textContent = "working…";
+    try {
+      const payload = {
+        level: $("#levelSelect").value,
+        transition: Number($("#transitionSelect").value),
+        day_type: $("#dayTypeSelect").value,
+        seed: Number($("#seedInput").value),
+      };
+      const response = await fetch("/api/station-place", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+      if (!response.ok) {
+        const detail = data && typeof data.detail === "string" ? data.detail : `HTTP ${response.status}`;
+        throw new Error(detail);
+      }
+      if (!resultEl) return;
+      resultEl.hidden = false;
+      const pct = (value) => Math.round(Number(value) * 100) + "%";
+      resultEl.innerHTML = [
+        `<div class="sp-metric">Coverage <b>${pct(data.coverage_before)} → ${pct(data.coverage_after)}</b></div>`,
+        `<div class="sp-metric">Covered requests <b>${data.covered_before} → ${data.covered_after}</b> of ${data.requests}</div>`,
+        `<div class="sp-metric">Van work proxy <b>${Math.round(data.van_probe_before)} → ${Math.round(data.van_probe_after)}</b></div>`,
+        `<div class="sp-metric">Full makespan <b>${Math.round(data.full_before.makespan_min)} → ${Math.round(data.full_after.makespan_min)} min</b></div>`,
+      ].join("");
+      if (data.n_relocations > 0) {
+        resultEl.innerHTML += `<div class="sp-metric">Relocations <b>${data.n_relocations}</b>:</div>` +
+          data.relocations
+            .map((mv) => `<div class="sp-move">S${mv.station_id} → node ${mv.to_node} (from ${mv.from_node})</div>`)
+            .join("");
+      } else {
+        resultEl.innerHTML += `<div class="sp-note">No relocation improves coverage within budget.</div>`;
+      }
+      if (statusEl) statusEl.textContent = "";
+    } catch (error) {
+      if (statusEl) statusEl.textContent = "";
+      showToast("Station placement failed: " + error.message, true);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   function bindUI() {
     $("#levelSelect").addEventListener("change", () => {
       renderLevelDetails();
@@ -1516,6 +1570,9 @@
       renderLevelDetails();
       scheduleOptimize(450);
     });
+
+    const spButton = $("#spRunBtn");
+    if (spButton) spButton.addEventListener("click", runStationPlacement);
 
     $("#zoomIn").addEventListener("click", () => {
       const rect = stage.getBoundingClientRect();

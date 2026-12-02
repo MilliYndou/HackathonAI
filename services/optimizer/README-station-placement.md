@@ -1,92 +1,92 @@
 # Station placement
 
-Дополнительная функциональность поверх базового пайплайна ребалансировки
-(`scooter_rebalancing.py`): перестановка станций так, чтобы они лучше покрывали
-пользовательский спрос, **не ухудшая работу минивэнов**.
+Extra functionality on top of the base rebalancing pipeline
+(`scooter_rebalancing.py`): relocating stations so that they cover user demand
+better, **without hurting the vans**.
 
-Базовый оптимизатор считает позиции станций фиксированными и только балансирует
-запас самокатов между ними. Этот модуль добавляет «верхний уровень»: по набору
-точечных запросов (откуда-куда хочет поехать пользователь) он оценивает, насколько
-текущая расстановка станций покрывает эти запросы, и жадно переносит ограниченное
-число станций для роста покрытия при сдержанном влиянии на минивэны.
+The base optimizer treats station positions as fixed and only balances the scooter
+stock between them. This module adds an "upper level": given a set of point-to-point
+requests (where a user wants to travel), it evaluates how well the current station
+layout covers those requests, then greedily relocates a bounded number of stations to
+grow coverage while keeping the impact on the vans modest.
 
-Три файла в `services/optimizer/`:
+Three files in `services/optimizer/`:
 
-- `station_placement.py` — ядро: генератор запросов, метрика покрытия, прокси
-  влияния фургонов, жадный перенос, CLI.
-- `plot_coverage.py` — генерирует standalone HTML с двумя картами «до/после».
-- `test_station_placement.py` — юнит-тесты.
+- `station_placement.py` — core: request generator, coverage metric, van-impact
+  proxy, greedy relocation, CLI.
+- `plot_coverage.py` — generates a standalone HTML with two "before/after" maps.
+- `test_station_placement.py` — unit tests.
 
-## Постановка и допущения
+## Problem statement and assumptions
 
-- **Запрос пользователя** — синтетическая OD-пара `(origin, dest)` из узлов графа
-  города. Точки генерируются с уклоном к узлам зон (реалистичнее спрос).
-- **«Покрытие» запроса** — `origin` И `dest` находятся в пешей доступности от
-  какой-либо станции. Пешая доступность измеряется как расстояние по графу (км)
-  от точки до ближайшей станции, ограниченное порогом:
+- **User request** — a synthetic OD pair `(origin, dest)` drawn from the city graph
+  nodes. Points are generated with a bias toward zone nodes (more realistic demand).
+- **Request "coverage"** — `origin` AND `dest` are within walking reach of some
+  station. Walking reach is the graph distance in kilometres from the point to the
+  nearest station, bounded by a threshold:
 
   ```
   radius_km = walking_minutes * walk_speed_kmh / 60
   ```
 
-  По умолчанию `walking_minutes=6`, `walk_speed=5.0 км/ч` ⇒ ~0.5 км. **Важно:**
-  при шаге сетки графа ~0.9 км радиус меньше ячейки даёт почти нулевой выигрыш;
-  для наглядности в демонстрации используйте `--walking-minutes 10–12`
-  (~0.83–1.0 км).
-- **Перенос станции** — меняется только граф-узел зоны; число станций сохраняется.
-  Одна и та же зона в ходе жадного поиска может переноситься несколько раз.
-- **Влияние на минивэны** — быстрый прокси: сумма кратчайших расстояний всех пар
-  «избыток → дефицит» из текущей расстановки. Ход принимается только если он
-  строго увеличивает покрытие, а прокси не превышает
+  By default `walking_minutes=6`, `walk_speed=5.0 km/h` ⇒ ~0.5 km. **Important:** with
+  a graph grid step of ~0.9 km, a radius smaller than one cell gives almost no gain;
+  for a convincing demo use `--walking-minutes 10–12` (~0.83–1.0 km).
+- **Station relocation** — only the graph node of a zone changes; the number of
+  stations is preserved. A zone may be relocated more than once during the greedy
+  search.
+- **Van impact** — a fast proxy: the sum of shortest distances over all
+  "surplus → deficit" pairs implied by the current layout. A move is accepted only if
+  it strictly raises coverage and the proxy stays within
   `baseline * (1 + max_cost_increase)`.
-- **Опционально** (`--full-metric`) до/после запускается реальный оптимизатор
-  (`run_scenario`), чтобы привести в отчёт makespan и суммарный пробег фургонов
-  для презентации/бенчмарка.
+- **Optionally** (`--full-metric`) the real optimizer runs before/after
+  (`run_scenario`) so the report includes makespan and total van distance for
+  presentations/benchmarking.
 
-## Запуск
+## How to run
 
-Команды выполняются из корня репозитория (нужны Python 3.15+ и `uv`):
+Commands run from the repository root (need Python 3.15+ and `uv`):
 
 ```bash
-# расстановка и метрики для easy-сценария (seed 42, переход 3 = NIGHT->MORNING)
+# layout and metrics for an easy scenario (seed 42, transition 3 = NIGHT->MORNING)
 uv run --directory services/optimizer --locked python \
   services/optimizer/station_placement.py \
   --level easy --seed 42 --requests 150 --walking-minutes 10 \
   --max-relocations 8 --max-cost-increase 0.2 --out result.json
 
-# с полным прогоном оптимизатора до/после (makespan, дистанция)
+# with a full optimizer run before/after (makespan, distance)
 uv run --directory services/optimizer --locked python \
   services/optimizer/station_placement.py --level medium --full-metric \
   --out result.json
 
-# standalone HTML-карта «до/после» (граф, станции, покрытые/непокрытые запросы)
+# standalone "before/after" HTML map (graph, stations, covered/uncovered requests)
 uv run --directory services/optimizer --locked python \
   services/optimizer/plot_coverage.py --level medium --out coverage.html
 
-# юнит-тесты модуля
+# unit tests for the module
 uv run --directory services/optimizer --locked \
   python -m unittest test_station_placement -v
 ```
 
-## CLI-параметры (station_placement.py)
+## CLI options (station_placement.py)
 
-| Флаг | По умолчанию | Описание |
+| Flag | Default | Description |
 |---|---|---|
 | `--level` | `easy` | `easy` / `medium` / `hard` |
-| `--transition` | `3` | индекс перехода: 0 MORNING->DAY, 1 DAY->EVENING, 2 EVENING->NIGHT, 3 NIGHT->MORNING |
-| `--seed` | `42` | зерно генератора сценария и запросов |
+| `--transition` | `3` | transition index: 0 MORNING->DAY, 1 DAY->EVENING, 2 EVENING->NIGHT, 3 NIGHT->MORNING |
+| `--seed` | `42` | seed for the scenario and request generator |
 | `--day-type` | `weekday` | `weekday` / `weekend` |
-| `--requests` | `200` | число синтетических OD-запросов |
-| `--walking-minutes` | `6.0` | пешая доступность в минутах (порог покрытия) |
-| `--walk-speed` | `5.0` | скорость пешехода, км/ч |
-| `--max-relocations` | `5` | максимум переносов станций |
-| `--max-cost-increase` | `0.15` | допустимый рост прокси минивэнов (доля от baseline) |
-| `--full-metric` | `false` | прогонять реальный оптимизатор до/после |
-| `--out` | — | путь для JSON-результата |
+| `--requests` | `200` | number of synthetic OD requests |
+| `--walking-minutes` | `6.0` | walking reach in minutes (coverage threshold) |
+| `--walk-speed` | `5.0` | pedestrian speed, km/h |
+| `--max-relocations` | `5` | maximum number of station relocations |
+| `--max-cost-increase` | `0.15` | allowed growth of the van proxy (fraction of baseline) |
+| `--full-metric` | `false` | run the real optimizer before/after |
+| `--out` | — | path for the JSON result |
 
-## Формат результата
+## Result format
 
-`station_placement.py` печатает (и пишет в `--out`) JSON вида:
+`station_placement.py` prints (and writes to `--out`) JSON like:
 
 ```json
 {
@@ -106,40 +106,40 @@ uv run --directory services/optimizer --locked \
 }
 ```
 
-С `--full-metric` добавляются блоки:
+With `--full-metric` these blocks are added:
 
 ```json
 "full_before": {"makespan_min": 100.19, "total_distance_km": 115.1, "tasks": 12, "n_vans": 3},
 "full_after":  {"makespan_min": 74.1,   "total_distance_km": 85.04, "tasks": 12, "n_vans": 3}
 ```
 
-Поля:
+Fields:
 
-- `*_before` / `*_after` — метрики до и после перестановки.
-- `coverage_*` — доля покрытых запросов (`covered_*` — абсолютное число).
-- `van_probe_*` — прокси суммарного «работы фургонов» (сумма S→D-расстояний).
-- `relocations` — список переносов `{station_id, from_node, to_node}`.
-- `full_*` — реальные метрики оптимизатора: `makespan_min`,
-  `total_distance_km`, число `tasks`, число `n_vans`.
+- `*_before` / `*_after` — metrics before and after relocation.
+- `coverage_*` — share of covered requests (`covered_*` is the absolute count).
+- `van_probe_*` — proxy of total "van work" (sum of S→D distances).
+- `relocations` — list of moves `{station_id, from_node, to_node}`.
+- `full_*` — real optimizer metrics: `makespan_min`, `total_distance_km`, number of
+  `tasks`, number of `n_vans`.
 
-## Наблюдаемые результаты (демо, `--requests 150 --walking-minutes 10`)
+## Observed results (demo, `--requests 150 --walking-minutes 10`)
 
-| уровень | покрытие до → после | переносов | makespan до → после, мин | пробег до → после, км |
+| level | coverage before → after | relocations | makespan before → after, min | distance before → after, km |
 |---|---|---|---|---|
 | easy | 0.287 → 0.320 | 1 | 97.3 → 97.6 | 78.0 → 79.1 |
 | medium | 0.240 → 0.373 | 5 | 100.2 → 74.1 | 115.1 → 85.0 |
 | hard | 0.333 → 0.433 | 3 | 60.1 → 59.8 | 110.0 → 102.2 |
 
-Ключевой эффект: на `medium`/`hard` покрытие заметно растёт (+9…+13 п.п.), а полные
-метрики минивэнов **не ухудшаются, а улучшаются** (makespan и пробег снижаются) —
-станции встают ближе к кластерам спроса.
+Key effect: on `medium`/`hard` coverage grows noticeably (+9…+13 p.p.), while the full
+van metrics **improve rather than worsen** (makespan and distance drop) — stations
+settle closer to demand clusters.
 
-## Известные ограничения
+## Known limitations
 
-- **Скорость.** Жадный перебор всех узлов на `hard` занимает ~2–4 мин
-  (`O(max_relocations × stations × nodes × запросы)`). Для демо приемлемо; при
-  желании кандидатов можно ограничить окрестностью зоны.
-- **Радиус ниже шага сетки** (например 6 мин ≈ 0.5 км при шаге ~0.9 км) даёт почти
-  нулевой выигрыш — см. раздел про пешую доступность.
-- Прокси минивэнов (`van_probe_sum`) не полностью повторяет оптимизатор; точные
-  цифры даёт `--full-metric`.
+- **Speed.** The greedy scan over all nodes on `hard` takes ~2–4 min
+  (`O(max_relocations × stations × nodes × requests)`). Fine for a demo; if needed,
+  candidates can be restricted to the neighbourhood of each zone.
+- **Radius below the grid step** (e.g. 6 min ≈ 0.5 km at a step of ~0.9 km) gives
+  almost no gain — see the walking-reach section.
+- The van proxy (`van_probe_sum`) does not exactly reproduce the optimizer; use
+  `--full-metric` for precise numbers.

@@ -916,3 +916,30 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Station placement panel */
+.panel-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-2, #8a93a8);
+  margin: 0 0 10px;
+}
+.sp-result {
+  margin-top: 12px;
+  font-size: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 10px;
+}
+.sp-metric {
+  margin-bottom: 5px;
+}
+.sp-move {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--muted, #c9cdd6);
+  margin: 2px 0 2px 8px;
+}
+.sp-note {
+  color: var(--muted-2, #8a93a8);
+  font-style: italic;
+}

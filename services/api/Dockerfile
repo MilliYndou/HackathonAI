@@ -4,7 +4,7 @@ WORKDIR /app
 COPY api/pyproject.toml api/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --python /usr/local/bin/python3
 COPY api/main.py api/native_adapter.py ./
-COPY optimizer/scooter_rebalancing.py ./optimizer/
+COPY optimizer/scooter_rebalancing.py optimizer/station_placement.py ./optimizer/
 ENV PYTHONDONTWRITEBYTECODE=1
 USER 65532:65532
 EXPOSE 8000
