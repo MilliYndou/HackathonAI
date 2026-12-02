@@ -42,6 +42,20 @@ DEST_W = {
     "NIGHT": dict(RES=3.0, HUB=2.0, UNI=0.5, BIZ=0.5, MALL=0.5, PARK=1.0, NIGHT=1.0),
 }
 
+WEEKEND_ORIGIN_W = {
+    "MORNING": dict(RES=3.0, HUB=1.5, UNI=1.0, BIZ=0.5, MALL=1.0, PARK=1.5, NIGHT=0.5),
+    "DAY": dict(RES=1.0, HUB=2.5, UNI=1.5, BIZ=1.0, MALL=2.0, PARK=3.0, NIGHT=0.5),
+    "EVENING": dict(RES=1.5, HUB=2.5, UNI=1.5, BIZ=1.0, MALL=2.0, PARK=3.0, NIGHT=2.0),
+    "NIGHT": dict(RES=3.0, HUB=2.0, UNI=0.5, BIZ=0.5, MALL=1.0, PARK=1.0, NIGHT=2.0),
+}
+WEEKEND_DEST_W = {
+    "MORNING": dict(RES=0.5, HUB=2.0, UNI=1.0, BIZ=0.5, MALL=3.0, PARK=4.0, NIGHT=0.3),
+    "DAY": dict(RES=1.0, HUB=2.0, UNI=1.5, BIZ=1.0, MALL=3.0, PARK=3.0, NIGHT=0.4),
+    "EVENING": dict(RES=3.0, HUB=1.5, UNI=0.5, BIZ=0.5, MALL=2.0, PARK=2.5, NIGHT=2.0),
+    "NIGHT": dict(RES=2.0, HUB=1.5, UNI=0.5, BIZ=0.5, MALL=1.0, PARK=1.0, NIGHT=3.0),
+}
+DEMAND = {"weekday": (ORIGIN_W, DEST_W), "weekend": (WEEKEND_ORIGIN_W, WEEKEND_DEST_W)}
+
 LEVELS = {
     "easy": dict(n_scooters=150, n_vans=2, n_zones=10, imbalance=0.5, cols=7, rows=5),
     "medium": dict(n_scooters=175, n_vans=3, n_zones=14, imbalance=0.8, cols=8, rows=6),
@@ -244,9 +258,13 @@ def apportion(weights: list[float], total: int) -> list[int]:
     return base
 
 
-def make_scenario(level: str, transition_idx: int, seed: int) -> Scenario:
+def make_scenario(
+    level: str, transition_idx: int, seed: int, day_type: str = "weekday"
+) -> Scenario:
+    if day_type not in DEMAND:
+        raise ValueError(f"Unknown day type: {day_type}")
     cfg = LEVELS[level]
-    rng = random.Random(seed)
+    rng = random.Random(seed if day_type == "weekday" else f"{seed}:{day_type}")
     city = City(rng, cfg["cols"], cfg["rows"])
 
     kinds_cycle = [
@@ -293,8 +311,9 @@ def make_scenario(level: str, transition_idx: int, seed: int) -> Scenario:
         zones.append(Zone(zid, node, kind, rng.uniform(0.7, 1.3)))
 
     cur_slot, nxt_slot = TRANSITIONS[transition_idx]
-    w_target = [ORIGIN_W[nxt_slot][z.kind] * z.size for z in zones]
-    w_dest = [DEST_W[cur_slot][z.kind] * z.size for z in zones]
+    origin, destination = DEMAND[day_type]
+    w_target = [origin[nxt_slot][z.kind] * z.size for z in zones]
+    w_dest = [destination[cur_slot][z.kind] * z.size for z in zones]
     nt, nd = sum(w_target), sum(w_dest)
     lvl = cfg["imbalance"]
     w_cur = [
@@ -327,6 +346,7 @@ class Task:
     src_node: int
     dst_node: int
     qty: int
+    charge: int = 0
 
 
 def build_tasks(scn: Scenario, router: Router) -> dict[int, Task]:
@@ -729,6 +749,26 @@ def run_scenario(scn: Scenario, block_fracs: list[float], seed: int, verbose: bo
     )
 
 
+def run_day(level: str, seed: int, day_type: str = "weekday") -> list[dict]:
+    """Run four consecutive transitions, carrying final stock into the next one."""
+    counts, day = None, []
+    for idx, (current, following) in enumerate(TRANSITIONS):
+        scn = make_scenario(level, idx, seed, day_type)
+        if counts is not None:
+            scn.current = list(counts)
+        res = run_scenario(scn, [], seed, verbose=False)
+        counts = res["final_counts"]
+        day.append(
+            {
+                "transition": f"{current}->{following}",
+                "target": list(scn.target),
+                "final_counts": list(counts),
+                "makespan": res["makespan"],
+            }
+        )
+    return day
+
+
 def zname(scn: Scenario, z: int) -> str:
     return f"Z{z}({scn.zones[z].kind})"
 
@@ -834,6 +874,15 @@ def main():
         help="0: MORNING->DAY, 1: DAY->EVENING, 2: EVENING->NIGHT, 3: NIGHT->MORNING (по умолч.)",
     )
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument(
+        "--day-type",
+        default="weekday",
+        choices=["weekday", "weekend"],
+        help="профиль спроса: будни или выходные",
+    )
+    ap.add_argument(
+        "--day", action="store_true", help="прогнать все четыре перехода, перенося остатки"
+    )
     ap.add_argument("--case", help="benchmark scenario JSON")
     ap.add_argument(
         "--blocks", type=int, default=1, help="сколько дорог блокируем во время выполнения"
@@ -857,10 +906,18 @@ def main():
         return
 
     levels = list(LEVELS) if args.level == "all" else [args.level]
+    if args.day:
+        report = {lv: run_day(lv, args.seed, args.day_type) for lv in levels}
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+        for lv, day in report.items():
+            print(f"{lv}: " + ", ".join(entry["transition"] for entry in day))
+        print(f"Суточный план сохранён в {args.out}")
+        return
     fracs = [(i + 1) / (args.blocks + 1) * 0.8 for i in range(args.blocks)]
     summary = []
     for lv in levels:
-        scn = make_scenario(lv, args.transition, args.seed)
+        scn = make_scenario(lv, args.transition, args.seed, args.day_type)
         res = run_scenario(scn, fracs, args.seed)
         if not args.quiet:
             print_report(scn, res)

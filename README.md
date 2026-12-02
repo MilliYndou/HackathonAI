@@ -20,13 +20,14 @@ services/
 
 ```bash
 uv run --directory services/optimizer --locked python scooter_rebalancing.py --level easy --seed 42 --blocks 0 --out /tmp/optimizer-result.json
+uv run --directory services/optimizer --locked python scooter_rebalancing.py --level easy --day-type weekend --day --out /tmp/day.json
 uv run --directory services/benchmark --locked python benchmark.py solve cases/easy_morning_s11.json --output /tmp/benchmark-solution.json
 uv run --directory services/benchmark --locked python benchmark.py evaluate cases/easy_morning_s11.json /tmp/benchmark-solution.json
 # Сравнить оптимизатор с baseline на всём наборе:
 uv run --directory services/benchmark --locked python benchmark.py run --optimizer ../optimizer/scooter_rebalancing.py --output /tmp/comparison.csv
 ```
 
-При первом запуске `uv` создаёт окружение соответствующего сервиса. Все параметры доступны через `--help` у каждого скрипта. Оптимизатор по умолчанию запускает все уровни и записывает `results.json` в текущий каталог сервиса. Сценарии бенчмарка и результаты оценщика описаны в его README.
+При первом запуске `uv` создаёт окружение соответствующего сервиса. Все параметры доступны через `--help` у каждого скрипта. Оптимизатор по умолчанию запускает все уровни и записывает `results.json` в текущий каталог сервиса. Флаг `--day-type weekend` включает профиль выходных, `--day` прогоняет четыре перехода с переносом остатков, а режим бенчмарка учитывает ночную зарядку. Сценарии бенчмарка и результаты оценщика описаны в его README.
 
 ## Проверки
 
