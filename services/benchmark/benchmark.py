@@ -15,6 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PERIODS = ("morning", "daytime", "evening", "night")
 DAY_TYPES = ("weekday", "weekend")
+STOCK_BOUNDS = {"ultimate": (300, 450)}
+FLEET_BOUNDS = {"ultimate": (6, 10)}
+DEFAULT_STOCK = (150, 200)
+DEFAULT_FLEET = (2, 5)
 WINDOWS = dict(zip(PERIODS, (180, 420, 300, 540), strict=False))
 EPS = 1e-9
 
@@ -73,12 +77,14 @@ def validate_case(case):
         if charging > station["available"]:
             raise ValueError(f"{station['id']}: charge_needed exceeds available stock")
     stock = sum(s["available"] for s in stations.values())
-    if not 150 <= stock <= 200 or stock != sum(s["target"] for s in stations.values()):
-        raise ValueError("Expected 150–200 scooters and matching stock and target totals")
+    low, high = STOCK_BOUNDS.get(case["difficulty"], DEFAULT_STOCK)
+    if not low <= stock <= high or stock != sum(s["target"] for s in stations.values()):
+        raise ValueError(f"Expected {low}–{high} scooters and matching stock and target totals")
 
     trucks = index(case["trucks"], "truck")
-    if not 2 <= len(trucks) <= 5:
-        raise ValueError("Expected 2–5 trucks")
+    vans_low, vans_high = FLEET_BOUNDS.get(case["difficulty"], DEFAULT_FLEET)
+    if not vans_low <= len(trucks) <= vans_high:
+        raise ValueError(f"Expected {vans_low}–{vans_high} trucks")
     for truck in trucks.values():
         if (
             truck["start_node_id"] not in nodes

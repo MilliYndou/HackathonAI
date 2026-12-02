@@ -4,12 +4,14 @@ The hackathon brief treats weekday-only operation and automatic charging as
 simplifications, so this suite covers the optional extra functionality.
 """
 
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from benchmark import ROOT, evaluate, read_json, validate_case
-from generate import generate, make_case, plan, reference_case, stop
+from benchmark import PERIODS, ROOT, evaluate, read_json, validate_case
+from generate import LEVELS, generate, make_case, plan, reference_case, stop
 
 
 def charging_case(name="charging", *, a=6, charge_at_a=2, slots_at_d=10):
@@ -60,6 +62,63 @@ class WeekendScenarioTests(unittest.TestCase):
                 continue
             with self.subTest(case=entry["id"]):
                 self.assertEqual(read_json(ROOT / entry["file"])["day_type"], "weekday")
+
+
+class UltimateSuiteTests(unittest.TestCase):
+    def test_ultimate_covers_every_combination(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            generate(
+                output,
+                seeds=[777],
+                day_types=("weekday", "weekend"),
+                charging=True,
+                levels=tuple(LEVELS),
+            )
+            manifest = read_json(output / "manifest.json")
+            normal = [entry for entry in manifest["cases"] if entry["difficulty"] != "edge"]
+            self.assertEqual(len(normal), 32)
+            self.assertEqual(
+                {entry["difficulty"] for entry in normal},
+                {"easy", "medium", "hard", "ultimate"},
+            )
+            self.assertEqual({entry["period"] for entry in normal}, set(PERIODS))
+            self.assertEqual({entry["day_type"] for entry in normal}, {"weekday", "weekend"})
+            charging = [entry for entry in normal if entry["id"].endswith("_charging")]
+            self.assertEqual(len(charging), 16)
+            for entry in charging:
+                with self.subTest(case=entry["id"]):
+                    self.assertIn(entry["period"], {"evening", "night"})
+                    case = read_json(output / entry["file"])
+                    self.assertTrue(any("charge_needed" in station for station in case["stations"]))
+            ultimate = next(entry for entry in normal if entry["difficulty"] == "ultimate")
+            case = read_json(output / ultimate["file"])
+            validate_case(case)
+            self.assertGreaterEqual(sum(s["available"] for s in case["stations"]), 300)
+            self.assertTrue(8 <= len(case["trucks"]) <= 10)
+            self.assertGreater(max(event["at_minute"] for event in case["events"]), 10)
+            reference = read_json(output / "reference" / "edge_charging_shortfall.json")
+            self.assertEqual(reference["expected"]["unmet_charge"], 2)
+            self.assertFalse(reference["expected"]["complete"])
+
+    def test_ultimate_bounds_require_a_large_fleet(self):
+        case = reference_case("ultimate_bounds")
+        case["difficulty"] = "ultimate"
+        with self.assertRaisesRegex(ValueError, "scooters"):
+            validate_case(case)
+
+    def test_ultimate_cli_writes_full_suite(self):
+        script = Path(__file__).with_name("generate.py")
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run(
+                [sys.executable, str(script), "--output", folder, "--ultimate", "--seeds", "5"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            manifest = read_json(Path(folder) / "manifest.json")
+        normal = [entry for entry in manifest["cases"] if entry["difficulty"] != "edge"]
+        self.assertEqual(len(normal), 32)
 
 
 class NightChargingTests(unittest.TestCase):

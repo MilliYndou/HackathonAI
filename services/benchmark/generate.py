@@ -12,7 +12,10 @@ LEVELS = {
     "easy": (4, 2, 2, 150, 165, 22, 1),
     "medium": (6, 4, 3, 166, 182, 48, 1),
     "hard": (8, 8, 5, 183, 200, 66, 2),
+    "ultimate": (11, 9, 10, 320, 400, 100, 3),
 }
+STANDARD_LEVELS = ("easy", "medium", "hard")
+DEFAULT_ULTIMATE_SEEDS = tuple(range(11, 21))
 KINDS = ("residential", "transit", "business", "leisure")
 WEEKDAY_TARGET_WEIGHTS = {
     "morning": (6, 4, 1, 1),
@@ -91,12 +94,17 @@ def make_case(level, period, seed, day_type="weekday", charging=False):
     if day_type not in TARGET_WEIGHTS:
         raise ValueError(f"Unknown day type: {day_type}")
     width, height, fleet, min_stock, max_stock, transfers, closure_count = LEVELS[level]
-    if day_type == "weekday" and not charging:
+    charging_period = charging and period in ("evening", "night")
+    if day_type == "weekday" and not charging_period:
         rng = random.Random(f"scooter-benchmark-v2:{level}:{period}:{seed}")
     else:
-        rng = random.Random(f"scooter-benchmark-v3:{day_type}:{charging}:{level}:{period}:{seed}")
+        rng = random.Random(
+            f"scooter-benchmark-v3:{day_type}:{charging_period}:{level}:{period}:{seed}"
+        )
+    if level == "ultimate":
+        fleet = rng.randint(fleet - 2, fleet)
     prefix = level if day_type == "weekday" else f"{level}_weekend"
-    case_id = f"{prefix}_{period}_s{seed}" + ("_charging" if charging else "")
+    case_id = f"{prefix}_{period}_s{seed}" + ("_charging" if charging_period else "")
     case = base(case_id, level, period, day_type)
     case["seed"] = seed
     ids = [f"n{i:03d}" for i in range(width * height)]
@@ -127,8 +135,20 @@ def make_case(level, period, seed, day_type="weekday", charging=False):
 
     # Keep the first row and every vertical lane open, so all stations remain reachable.
     closures = [edge_ids for row, edge_ids in horizontal if row > 0]
-    for i, edge_ids in enumerate(rng.sample(closures, closure_count)):
-        case["events"].append({"at_minute": 2 + i * 5, "edge_ids": edge_ids})
+    if level == "ultimate":
+        minutes = sorted(rng.sample(range(2, WINDOWS[period] - 1), closure_count))
+        for minute in minutes:
+            chosen = rng.choice(closures)
+            case["events"].append({"at_minute": minute, "edge_ids": list(chosen)})
+            if rng.random() < 0.4:
+                others = [pair for pair in closures if pair != chosen]
+                if others:
+                    case["events"].append(
+                        {"at_minute": minute, "edge_ids": list(rng.choice(others))}
+                    )
+    else:
+        for i, edge_ids in enumerate(rng.sample(closures, closure_count)):
+            case["events"].append({"at_minute": 2 + i * 5, "edge_ids": edge_ids})
 
     # Intersections stay in the graph even if they have no parking station.
     parking_nodes = sorted(rng.sample(ids, len(ids) - max(1, len(ids) // 5)))
@@ -159,7 +179,7 @@ def make_case(level, period, seed, day_type="weekday", charging=False):
         )
     ]
     case["trucks"] = [truck(i, node) for i, node in enumerate(rng.sample(ids, fleet))]
-    if charging and period == "night":
+    if charging_period:
         add_charging(case["stations"], rng)
     return case
 
@@ -236,11 +256,40 @@ def edge_cases():
         yield case, solution, expected
 
 
-def generate(output, seeds=None, count=None, day_types=("weekday",), charging=False):
+def charging_reference():
+    """Control case: low-battery scooters stay outside every charger slot."""
+    case = reference_case("charging_shortfall", a=0)
+    case["stations"][2].update({"charge_needed": 2, "charger_slots": 0})
+    return (
+        case,
+        plan(),
+        {
+            "makespan_minutes": 0,
+            "distance_km": 0,
+            "unmet_target": 0,
+            "unmet_charge": 2,
+            "reroute_count": 0,
+            "complete": False,
+        },
+    )
+
+
+def generate(
+    output,
+    seeds=None,
+    count=None,
+    day_types=("weekday",),
+    charging=False,
+    levels=STANDARD_LEVELS,
+):
     output = Path(output)
     if not day_types or any(day_type not in DAY_TYPES for day_type in day_types):
         raise ValueError("Day types must be a nonempty subset of weekday and weekend")
+    if not levels or any(level not in LEVELS for level in levels):
+        raise ValueError("Levels must be a nonempty subset of known difficulties")
     references = list(edge_cases())
+    if "ultimate" in levels:
+        references.append(charging_reference())
     if seeds is not None:
         if count is not None:
             raise ValueError("Choose either count or explicit seeds")
@@ -253,18 +302,18 @@ def generate(output, seeds=None, count=None, day_types=("weekday",), charging=Fa
         cases = [
             make_case(level, period, seed, day_type, charging)
             for day_type in day_types
-            for level in LEVELS
+            for level in levels
             for period in PERIODS
             for seed in seeds
         ]
     else:
-        if tuple(day_types) != ("weekday",) or charging:
-            raise ValueError("Count mode generates weekday cases without charging only")
+        if tuple(day_types) != ("weekday",) or charging or tuple(levels) != STANDARD_LEVELS:
+            raise ValueError("Count mode generates standard weekday cases without charging only")
         count = DEFAULT_COUNT if count is None else count
         if type(count) is not int or count < len(references):
             raise ValueError(f"Count must be an integer >= {len(references)}")
         normal_count = count - len(references)
-        combinations = [(level, period) for period in PERIODS for level in LEVELS]
+        combinations = [(level, period) for period in PERIODS for level in STANDARD_LEVELS]
         seed_count = (normal_count + len(combinations) - 1) // len(combinations)
         seeds = ([11, 22, 33] + list(range(34, 34 + max(0, seed_count - 3))))[:seed_count]
         cases = [
@@ -334,7 +383,21 @@ def main():
         action="store_true",
         help="Add low-battery scooters and chargers to night cases",
     )
+    parser.add_argument(
+        "--ultimate",
+        action="store_true",
+        help="Full suite: every level, period, day type and night charging",
+    )
     args = parser.parse_args()
+    if args.ultimate:
+        if args.count is not None:
+            parser.error("--ultimate cannot be combined with --count")
+        seeds = args.seeds if args.seeds is not None else list(DEFAULT_ULTIMATE_SEEDS)
+        try:
+            generate(args.output, seeds, None, DAY_TYPES, True, tuple(LEVELS))
+        except ValueError as error:
+            parser.error(str(error))
+        return
     try:
         generate(args.output, args.seeds, args.count, tuple(args.day_types), args.charging)
     except ValueError as error:
