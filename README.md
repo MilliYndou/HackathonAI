@@ -1,49 +1,69 @@
 # Scooter rebalancing
 
-Прототип планирования перераспределения самокатов между парковками и отдельный набор бенчмарков для проверки маршрутов на синтетических сценариях.
+A prototype for planning the redistribution of scooters between parking hubs, plus a
+separate set of benchmarks for checking routes on synthetic scenarios.
 
-## Состав
+## Layout
 
 ```text
 services/
-  optimizer/   генерация сценария, оптимизация и симуляция маршрутов
-  benchmark/   dev-only сценарии, оценщик и тесты
-  api/         HTTP-обёртка над optimizer и оценщиком для фронтенда
-frontend/      веб-карта города с маршрутами и таймлайном
+  optimizer/   scenario generation, optimisation and route simulation
+  benchmark/   dev-only scenarios, evaluator and tests
+  api/         HTTP wrapper over the optimizer and evaluator for the frontend
+frontend/      web map of the city with routes and a timeline
 ```
 
-Оптимизатор сопоставляет избыток и дефицит, ищет пути с помощью A*, распределяет задачи между фургонами генетическим алгоритмом и улучшает результат simulated annealing. При перекрытии дорог он моделирует перепланирование.
+The optimizer matches surplus with deficit, finds paths with A*, distributes tasks
+between vans with a genetic algorithm and refines the result with simulated annealing.
+When roads close, it simulates re-planning.
 
-Оптимизатор принимает как собственные синтетические сценарии, так и вход бенчмарка. В режиме бенчмарка он строит план остановок по направленному графу и учитывает мгновенную погрузку. Маршруты между остановками и перекрытия обрабатывает оценщик бенчмарка: этот режим пока не проверяет собственный маршрутизатор и динамическое перепланирование оптимизатора. Формат и метрики описаны в [документации бенчмарка](services/benchmark/README.md).
+The optimizer accepts both its own synthetic scenarios and benchmark input. In
+benchmark mode it builds a stop plan on a directed graph and accounts for instant
+loading. Routes between stops and closures are handled by the benchmark evaluator:
+this mode does not yet validate the optimizer's own router and dynamic re-planning.
+The format and metrics are described in the [benchmark documentation](services/benchmark/README.md).
 
-## Визуализация
+## Visualisation
 
-В `frontend/` лежит веб-карта: улицы, парковки, фургоны, маршруты, перекрытия и таймлайн. Запуск из корня репозитория:
+`frontend/` holds the web map: streets, parking hubs, vans, routes, closures and a
+timeline. Run from the repository root:
 
 ```bash
 docker compose up --build frontend
 ```
 
-Откройте <http://localhost:8080>. Другой порт задаётся через `FRONTEND_PORT=8081`. В шапке задаются уровень, переход, тип дня и seed; при изменении любого контрола страница сразу отправляет запрос в `services/api`, который генерирует сценарий нативным оптимизатором и возвращает `case` и `evaluation`. Отдельной кнопки запуска нет. Демо-данных и загрузки JSON из бенчмарка нет — benchmark остаётся dev-only. Подробности — в [README фронтенда](frontend/README.md) и [README API](services/api/README.md).
+Open <http://localhost:8080>. A different port is set with `FRONTEND_PORT=8081`. The
+header lets you choose the level, transition, day type and seed; changing any control
+immediately sends a request to `services/api`, which generates a scenario with the
+native optimizer and returns `case` and `evaluation`. There is no separate run button.
+There are no demo fixtures or JSON uploads from the benchmark — the benchmark remains
+dev-only. Details are in the [frontend README](frontend/README.md) and the
+[API README](services/api/README.md).
 
-## Запуск с uv
+## Run with uv
 
-Нужны Python 3.15+ и [uv](https://docs.astral.sh/uv/). У каждого сервиса собственные виртуальное окружение и lock-файл. Команды выполняются из корня репозитория:
+You need Python 3.15+ and [uv](https://docs.astral.sh/uv/). Each service has its own
+virtual environment and lock file. Commands run from the repository root:
 
 ```bash
 uv run --directory services/optimizer --locked python scooter_rebalancing.py --level easy --seed 42 --blocks 0 --out /tmp/optimizer-result.json
 uv run --directory services/optimizer --locked python scooter_rebalancing.py --level easy --day-type weekend --day --out /tmp/day.json
 uv run --directory services/benchmark --locked python benchmark.py solve cases/easy_morning_s11.json --output /tmp/benchmark-solution.json
 uv run --directory services/benchmark --locked python benchmark.py evaluate cases/easy_morning_s11.json /tmp/benchmark-solution.json
-# Сравнить оптимизатор с baseline на всём наборе:
+# Compare the optimizer with the baselines on the whole set:
 uv run --directory services/benchmark --locked python benchmark.py run --optimizer ../optimizer/scooter_rebalancing.py --output /tmp/comparison.csv
 ```
 
-При первом запуске `uv` создаёт окружение соответствующего сервиса. Все параметры доступны через `--help` у каждого скрипта. Оптимизатор по умолчанию запускает все уровни и записывает `results.json` в текущий каталог сервиса. Флаг `--day-type weekend` включает профиль выходных, `--day` прогоняет четыре перехода с переносом остатков, а режим бенчмарка учитывает ночную зарядку. Сценарии бенчмарка и результаты оценщика описаны в его README.
+On the first run `uv` creates the environment of the corresponding service. All
+parameters are available via `--help` on every script. By default the optimizer runs
+all levels and writes `results.json` into the current service directory. The
+`--day-type weekend` flag enables the weekend profile, `--day` runs the four
+transitions carrying stock over, and benchmark mode accounts for night charging. The
+benchmark scenarios and evaluator results are described in its README.
 
-## Проверки
+## Checks
 
-Каждый сервис использует собственные настройки Ruff. Из корня репозитория:
+Each service uses its own Ruff settings. From the repository root:
 
 ```bash
 uv run --directory services/optimizer --locked ruff format --check .
@@ -57,11 +77,12 @@ uv run --directory services/api --locked ruff check .
 uv run --directory services/api --locked python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
-CI запускает эти проверки, синтаксическую проверку JavaScript и сборку Docker при push в `main` и pull request в `main`.
+CI runs these checks, a JavaScript syntax check and the Docker build on push to
+`main` and on pull requests to `main`.
 
 ## Docker Compose
 
-Из корня репозитория запустите фронтенд, API и оптимизатор:
+From the repository root start the frontend, API and optimizer:
 
 ```bash
 mkdir -p results
@@ -69,26 +90,34 @@ export APP_UID=$(id -u) APP_GID=$(id -g)
 docker compose up --build
 ```
 
-Фронтенд откроется на <http://localhost:8080> и продолжит работать; оптимизатор завершится после расчёта. Остановить контейнеры можно через `docker compose down`, порт фронтенда меняется через `FRONTEND_PORT`.
+The frontend opens at <http://localhost:8080> and keeps running; the optimizer exits
+after computing. Stop the containers with `docker compose down`; the frontend port is
+changed with `FRONTEND_PORT`.
 
-Чтобы дополнительно запустить бенчмарк с его собственными baseline-алгоритмами:
+To additionally run the benchmark with its own baseline algorithms:
 
 ```bash
 docker compose --profile benchmark up --build
 ```
 
-Все контейнеры запускаются без root. Переменные `APP_UID` и `APP_GID` задают владельца выходных файлов в соответствии с текущим пользователем (по умолчанию 1000:1000). Оптимизатор и бенчмарк завершаются после выполнения; API и фронтенд остаются запущенными. API доступен только внутри сети Compose, nginx проксирует `/api/` на `api:8000`. Оптимизатор сохраняет сводку в `results/optimizer.json`, бенчмарк — в `results/baseline.csv`. Чтобы изменить каталог результатов, задайте `RESULTS_DIR`, например `RESULTS_DIR=/tmp/scooter-results docker compose up`.
+All containers run without root. The `APP_UID` and `APP_GID` variables set the owner
+of the output files to the current user (default 1000:1000). The optimizer and
+benchmark exit after running; the API and frontend stay up. The API is reachable only
+inside the Compose network; nginx proxies `/api/` to `api:8000`. The optimizer saves a
+summary to `results/optimizer.json`, the benchmark to `results/baseline.csv`. To
+change the results directory set `RESULTS_DIR`, e.g.
+`RESULTS_DIR=/tmp/scooter-results docker compose up`.
 
-Для запуска одной команды с собственными параметрами:
+To run a single command with your own parameters:
 
 ```bash
 docker compose run --rm optimizer --level easy --seed 42 --blocks 0 --out /output/easy.json
 docker compose run --rm benchmark solve cases/easy_morning_s11.json --output /output/solution.json
 ```
 
-## Docker напрямую
+## Docker directly
 
-Собирать образы из корня репозитория:
+Build the images from the repository root:
 
 ```bash
 docker build -t scooter-frontend frontend
@@ -97,7 +126,7 @@ docker build -t scooter-optimizer services/optimizer
 docker build -t scooter-benchmark services/benchmark
 ```
 
-Примеры запуска с сохранением результатов в локальный каталог:
+Examples running with results saved into a local directory:
 
 ```bash
 mkdir -p results
@@ -106,6 +135,10 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/results:/output" scooter-ben
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/results:/output" scooter-benchmark evaluate cases/easy_morning_s11.json /output/solution.json
 ```
 
-Оптимизатор и бенчмарк — CLI-программы: контейнеры выполняют команду и завершаются. API и фронтенд работают до остановки; frontend-образ проксирует `/api/` на сервис `api`, поэтому запускайте их вместе через Compose.
+The optimizer and benchmark are CLI programs: the containers run a command and exit.
+The API and frontend keep running; the frontend image proxies `/api/` to the `api`
+service, so run them together through Compose.
 
-Docker-образы и CI закреплены по digest: `optimizer`, `benchmark` и `api` используют Python 3.15.2, `frontend` — nginx-unprivileged. При обновлении базовых образов обновите digest в соответствующих Dockerfile и CI и повторно выполните проверки.
+The Docker images and CI are pinned by digest: `optimizer`, `benchmark` and `api` use
+Python 3.15.2, `frontend` uses nginx-unprivileged. When upgrading the base images,
+update the digest in the corresponding Dockerfiles and CI, then re-run the checks.

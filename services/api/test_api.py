@@ -37,5 +37,34 @@ class ApiTests(unittest.TestCase):
         self.assertIn("solve_ms", response.meta)
 
 
+class StationPlaceApiTests(unittest.TestCase):
+    def test_station_place_returns_metrics_and_relocations(self):
+        response = main.station_place(
+            main.StationPlaceRequest(
+                level="easy",
+                transition=0,
+                seed=11,
+                requests=60,
+                walking_minutes=10,
+                max_relocations=6,
+            )
+        )
+        self.assertEqual(response.level, "easy")
+        self.assertGreaterEqual(response.n_relocations, 0)
+        self.assertGreaterEqual(response.coverage_after, response.coverage_before)
+        self.assertLessEqual(response.n_relocations, 6)
+        for relocation in response.relocations:
+            self.assertIn("station_id", relocation)
+            self.assertIn("from_node", relocation)
+            self.assertIn("to_node", relocation)
+        self.assertIn("makespan_min", response.full_before)
+        self.assertIn("makespan_min", response.full_after)
+
+    def test_station_place_unknown_level_is_rejected(self):
+        with self.assertRaises(HTTPException) as caught:
+            main.station_place(main.StationPlaceRequest(level="unknown"))
+        self.assertEqual(caught.exception.status_code, 422)
+
+
 if __name__ == "__main__":
     unittest.main()
