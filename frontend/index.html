@@ -29,13 +29,34 @@
 
       <div class="topbar-actions">
         <label class="select-wrap">
-          <span class="sr-only">Demo scenario</span>
-          <select id="demoSelect"></select>
+          <span class="sr-only">Difficulty</span>
+          <select id="levelSelect" aria-label="Difficulty">
+            <option value="easy">Easy</option>
+            <option value="medium">Medium</option>
+            <option value="hard" selected>Hard</option>
+          </select>
         </label>
-        <label class="btn ghost" for="caseInput">Scenario .json</label>
-        <input id="caseInput" type="file" accept=".json,application/json" hidden>
-        <label class="btn ghost" for="evalInput">Evaluation .json</label>
-        <input id="evalInput" type="file" accept=".json,application/json" hidden>
+        <label class="select-wrap">
+          <span class="sr-only">Transition</span>
+          <select id="transitionSelect" aria-label="Transition">
+            <option value="0" selected>Morning → day</option>
+            <option value="1">Day → evening</option>
+            <option value="2">Evening → night</option>
+            <option value="3">Night → morning</option>
+          </select>
+        </label>
+        <label class="select-wrap">
+          <span class="sr-only">Day type</span>
+          <select id="dayTypeSelect" aria-label="Day type">
+            <option value="weekday" selected>Weekday</option>
+            <option value="weekend">Weekend</option>
+          </select>
+        </label>
+        <label class="seed-wrap">
+          <span class="sr-only">Random seed</span>
+          <input id="seedInput" type="number" min="0" max="4294967295" value="42" aria-label="Random seed">
+        </label>
+        <span class="opt-status" id="optStatus" role="status" aria-live="polite" hidden>Optimizing…</span>
       </div>
     </header>
 
@@ -73,6 +94,7 @@
         <section class="panel scenario-panel">
           <div class="panel-title">Scenario</div>
           <div class="chips" id="scenarioChips"></div>
+          <div class="level-details" id="levelDetails" aria-live="polite"></div>
           <div class="legend" id="legend" aria-label="Parking types"></div>
         </section>
 
@@ -110,7 +132,6 @@
     </main>
   </div>
 
-  <script src="data/demo-data.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

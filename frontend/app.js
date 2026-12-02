@@ -22,9 +22,6 @@
     night: "leisure",
   };
 
-  const PERIOD_LABEL = { morning: "Morning", daytime: "Day", evening: "Evening", night: "Night" };
-  const DIFF_LABEL = { easy: "Easy", medium: "Medium", hard: "Hard", ultimate: "Ultimate" };
-  const DAY_LABEL = { weekday: "Weekday", weekend: "Weekend" };
 
   const TRUCK_COLORS = [
     "#ffffff", "#5ee29b", "#24ae66", "#e3b82a", "#f2d06b",
@@ -40,6 +37,8 @@
   const view = { baseK: 1, baseTx: 0, baseTy: 0, zoom: 1, panX: 0, panY: 0 };
   const runtime = { time: 0, playing: false, raf: 0, last: 0, speed: 1 };
   const hiddenKinds = new Set();
+  const levelMeta = new Map();
+  const optimize = { timer: 0, controller: null, request: 0 };
 
   let model = null;
   let drag = null;
@@ -1114,20 +1113,11 @@
   function renderChips() {
     const container = $("#scenarioChips");
     container.innerHTML = "";
-    const data = model.caseData;
-
-    const dotChip = htmlEl("span", "chip");
-    dotChip.appendChild(htmlEl("span", "dot"));
-    dotChip.appendChild(document.createTextNode(DIFF_LABEL[data.difficulty] || data.difficulty || "Scenario"));
-    container.appendChild(dotChip);
-
-    container.appendChild(htmlEl("span", "chip dim", PERIOD_LABEL[data.period] || data.period));
-    container.appendChild(htmlEl("span", "chip dim", DAY_LABEL[data.dayType] || data.dayType));
     if (model.method === "optimizer") {
       container.appendChild(htmlEl("span", "chip accent", "optimizer plan"));
     }
-    container.appendChild(htmlEl("span", "chip dim", `window ${Math.round(data.deadline)} min`));
-    container.appendChild(htmlEl("span", "chip id", data.id));
+    container.appendChild(htmlEl("span", "chip dim", `window ${Math.round(model.caseData.deadline)} min`));
+    container.appendChild(htmlEl("span", "chip id", model.caseData.id));
   }
 
   function renderMetrics() {
@@ -1365,6 +1355,7 @@
 
       model = buildModel(data, evaluation);
       model.method = options.method || null;
+      model.applied = options.applied || null;
       buildMap();
       renderMapMeta();
       renderChips();
@@ -1380,6 +1371,7 @@
       fitView();
       setTime(0);
       updateProgress(0);
+      renderLevelDetails();
 
       if (!evaluation) {
         showToast("Scenario loaded. Add an evaluation JSON to see routes and animation.");
@@ -1393,57 +1385,137 @@
     }
   }
 
-  function loadDemo(id) {
-    const demos = window.SCOOTER_DEMOS || [];
-    const demo = demos.find((item) => item.id === id);
-    if (!demo) return;
-    const select = $("#demoSelect");
-    if (select.value !== id) select.value = id;
-    loadData(demo.case, demo.evaluation, { method: demo.method });
-  }
-
-  function populateDemos() {
-    const select = $("#demoSelect");
-    select.innerHTML = "";
-    const demos = window.SCOOTER_DEMOS || [];
-    if (!demos.length) {
-      select.appendChild(new Option("No demo data", ""));
-      select.disabled = true;
+  function renderLevelDetails() {
+    const container = $("#levelDetails");
+    const select = $("#levelSelect");
+    if (!container || !select) return;
+    const level = levelMeta.get(select.value);
+    if (!level) {
+      container.textContent = "";
+      container.classList.remove("warn");
       return;
     }
-    for (const demo of demos) {
-      select.appendChild(new Option(demo.label || demo.id, demo.id));
+
+    const applied = model && model.applied;
+    const dirty = Boolean(
+      applied &&
+        (applied.level !== select.value ||
+          applied.transition !== Number($("#transitionSelect").value) ||
+          applied.day_type !== $("#dayTypeSelect").value ||
+          applied.seed !== Number($("#seedInput").value)),
+    );
+    const label = dirty ? "Selected preset (not applied)" : "Preset";
+    container.textContent =
+      `${label}: ${level.label} — ${level.scooters} scooters · ${level.vans} vans · ` +
+      `${level.zones} hubs · ${level.cols}×${level.rows} grid · imbalance ${level.imbalance}`;
+    container.classList.toggle("warn", dirty);
+  }
+
+  async function loadLevels() {
+    try {
+      const response = await fetch("/api/levels");
+      if (!response.ok) return;
+      const levels = await response.json();
+      if (!Array.isArray(levels)) return;
+      levelMeta.clear();
+      for (const level of levels) {
+        if (level && typeof level.id === "string") levelMeta.set(level.id, level);
+      }
+      renderLevelDetails();
+    } catch (error) {
+      renderLevelDetails();
     }
   }
 
-  function readJSONFile(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const text = String(reader.result || "").replace(/^\uFEFF/, "");
-          resolve(JSON.parse(text));
-        } catch (error) {
-          reject(new Error("The file is not valid JSON"));
-        }
-      };
-      reader.onerror = () => reject(new Error("Could not read the file"));
-      reader.readAsText(file, "utf-8");
-    });
+  function setOptimizing(active) {
+    const status = $("#optStatus");
+    if (status) status.hidden = !active;
   }
 
-  function evaluationMatches(evaluation) {
-    if (!model) return false;
-    const truckIds = new Set(model.trucks.map((truck) => truck.id));
-    return evaluation.routes.every((route) => {
-      if (!truckIds.has(route.truck_id)) return false;
-      if (!route.traversals.every((traversal) => model.edges.has(traversal.edge))) return false;
-      return route.visits.every((visit) => model.stationById.has(visit.station));
-    });
+  function scheduleOptimize(delay = 0) {
+    clearTimeout(optimize.timer);
+    optimize.timer = window.setTimeout(runOptimizer, delay);
+  }
+
+  async function runOptimizer() {
+    const rawSeed = $("#seedInput").value.trim();
+    if (!/^\d+$/.test(rawSeed)) {
+      if (optimize.controller) optimize.controller.abort();
+      setOptimizing(false);
+      showToast("Seed must be a non-negative integer.", true);
+      return;
+    }
+
+    const requestId = ++optimize.request;
+    if (optimize.controller) optimize.controller.abort();
+    const controller = new AbortController();
+    optimize.controller = controller;
+    setOptimizing(true);
+
+    const payload = {
+      level: $("#levelSelect").value,
+      transition: Number($("#transitionSelect").value),
+      day_type: $("#dayTypeSelect").value,
+      seed: Number(rawSeed),
+    };
+
+    try {
+      const response = await fetch("/api/solve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+      if (requestId !== optimize.request) return;
+      if (!response.ok) {
+        const detail = data && (
+          typeof data.detail === "string"
+            ? data.detail
+            : Array.isArray(data.detail)
+              ? data.detail[0] && data.detail[0].msg
+              : data.error && data.error.message
+        );
+        throw new Error(detail || `HTTP ${response.status}`);
+      }
+      if (!data || !data.case || !data.evaluation) throw new Error("Unexpected API response");
+      loadData(data.case, data.evaluation, {
+        method: "optimizer",
+        applied: data.meta || null,
+      });
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      if (requestId === optimize.request) showToast("Optimizer failed: " + error.message, true);
+    } finally {
+      if (requestId === optimize.request) {
+        optimize.controller = null;
+        setOptimizing(false);
+      }
+    }
   }
 
   function bindUI() {
-    $("#demoSelect").addEventListener("change", (event) => loadDemo(event.target.value));
+    $("#levelSelect").addEventListener("change", () => {
+      renderLevelDetails();
+      scheduleOptimize();
+    });
+    $("#transitionSelect").addEventListener("change", () => {
+      renderLevelDetails();
+      scheduleOptimize();
+    });
+    $("#dayTypeSelect").addEventListener("change", () => {
+      renderLevelDetails();
+      scheduleOptimize();
+    });
+    $("#seedInput").addEventListener("input", () => {
+      renderLevelDetails();
+      scheduleOptimize(450);
+    });
 
     $("#zoomIn").addEventListener("click", () => {
       const rect = stage.getBoundingClientRect();
@@ -1495,41 +1567,6 @@
       runtime.speed = Number(event.target.value) || 1;
     });
 
-    $("#caseInput").addEventListener("change", async (event) => {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      try {
-        const raw = await readJSONFile(file);
-        if (raw && raw.case && Array.isArray(raw.case.nodes)) {
-          loadData(raw.case, raw.evaluation || null);
-        } else if (raw && Array.isArray(raw.nodes)) {
-          loadData(raw, null);
-        } else {
-          throw new Error("Expected a scenario JSON with nodes and stations");
-        }
-      } catch (error) {
-        showToast(error.message, true);
-      }
-      event.target.value = "";
-    });
-
-    $("#evalInput").addEventListener("change", async (event) => {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      try {
-        if (!model) throw new Error("Load a scenario first");
-        const raw = await readJSONFile(file);
-        const evaluation = normalizeEval(raw);
-        if (!evaluation) throw new Error("The file has no routes list");
-        if (!evaluation.hasTimings) throw new Error("Use a JSON produced by the evaluate command (with traversals)");
-        if (!evaluationMatches(evaluation)) throw new Error("The evaluation belongs to a different scenario");
-        loadData(model.caseData, evaluation, { toast: "Evaluation loaded: routes and timeline updated." });
-      } catch (error) {
-        showToast(error.message, true);
-      }
-      event.target.value = "";
-    });
-
     document.addEventListener("keydown", (event) => {
       const tag = event.target.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
@@ -1563,7 +1600,6 @@
     load(caseData, evaluationData) {
       loadData(caseData, evaluationData || null);
     },
-    loadDemo,
     play() {
       if (!runtime.playing) togglePlay();
     },
@@ -1581,17 +1617,10 @@
   };
 
   function boot() {
-    populateDemos();
     bindUI();
     setPlayIcon();
-
-    const demos = window.SCOOTER_DEMOS || [];
-    const preferred = demos.find((demo) => demo.level === "hard") || demos[demos.length - 1];
-    if (preferred) {
-      loadDemo(preferred.id);
-    } else {
-      showToast("No demo data found. Load a scenario JSON.", true);
-    }
+    loadLevels();
+    scheduleOptimize();
   }
 
   if (document.readyState === "loading") {

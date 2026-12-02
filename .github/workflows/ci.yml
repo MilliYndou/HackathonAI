@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [optimizer, benchmark]
+        service: [optimizer, benchmark, api]
     defaults:
       run:
         working-directory: services/${{ matrix.service }}
@@ -62,6 +62,12 @@ jobs:
         run: >-
           curl --retry 10 --retry-delay 1 --retry-connrefused -fsS
           http://127.0.0.1:18080/ | grep -q "Scooter City"
+      - name: Check optimizer API
+        run: |
+          curl -fsS -X POST http://127.0.0.1:18080/api/solve \
+            -H 'Content-Type: application/json' \
+            -d '{"level":"easy","seed":11,"transition":0,"blocks":1}' \
+            | grep -q '"makespan_minutes"'
       - name: Stop containers
         if: always()
         run: docker compose down

@@ -117,6 +117,7 @@ body {
 
 .btn,
 .select-wrap select,
+.seed-wrap input,
 .icon-btn {
   font: inherit;
   color: var(--text);
@@ -140,6 +141,13 @@ body {
 
 .btn:hover { color: var(--text); border-color: var(--green); background: var(--panel-2); }
 
+.opt-status {
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .select-wrap { position: relative; display: flex; }
 
 .select-wrap select {
@@ -157,6 +165,15 @@ body {
 }
 
 .select-wrap select:hover { border-color: var(--green); }
+
+.seed-wrap { display: flex; }
+.seed-wrap input {
+  width: 92px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.seed-wrap input:hover { border-color: var(--green); }
 
 /* ---------- workspace ---------- */
 
@@ -561,6 +578,15 @@ body {
 .chip.id { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10.5px; color: var(--muted-2); }
 .chip.accent { color: #191a20; background: var(--green); border-color: var(--green); font-weight: 650; }
 
+.level-details {
+  min-height: 15px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.level-details.warn { color: var(--gold); }
+
 .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
 .metric {
@@ -861,9 +887,10 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
   .app { padding: 10px 10px 12px; gap: 10px; }
   .topbar { flex-wrap: wrap; }
   .topbar-actions { width: 100%; flex-wrap: wrap; }
-  .select-wrap { flex: 1 1 100%; min-width: 0; }
+  .select-wrap { flex: 1 1 calc(50% - 4px); min-width: 0; }
   .select-wrap select { width: 100%; max-width: none; min-width: 0; }
-  .topbar-actions .btn { flex: 1 1 0; justify-content: center; }
+  .seed-wrap { flex: 0 0 92px; }
+  .topbar-actions .btn { flex: 1 1 100%; justify-content: center; }
   .brand-sub { display: none; }
   .side { grid-template-columns: 1fr; }
   .map-tools-float { top: 8px; right: 8px; }

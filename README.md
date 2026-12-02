@@ -7,7 +7,8 @@
 ```text
 services/
   optimizer/   генерация сценария, оптимизация и симуляция маршрутов
-  benchmark/   сценарии, оценщик, базовые решения и тесты
+  benchmark/   dev-only сценарии, оценщик и тесты
+  api/         HTTP-обёртка над optimizer и оценщиком для фронтенда
 frontend/      веб-карта города с маршрутами и таймлайном
 ```
 
@@ -23,7 +24,7 @@ frontend/      веб-карта города с маршрутами и тай�
 docker compose up --build frontend
 ```
 
-Откройте <http://localhost:8080>. Другой порт задаётся через `FRONTEND_PORT=8081`. В шапке можно выбрать один из трёх демо-сценариев или загрузить свои `Scenario .json` и `Evaluation .json` из бенчмарка. Подробности — в [README фронтенда](frontend/README.md).
+Откройте <http://localhost:8080>. Другой порт задаётся через `FRONTEND_PORT=8081`. В шапке задаются уровень, переход, тип дня и seed; при изменении любого контрола страница сразу отправляет запрос в `services/api`, который генерирует сценарий нативным оптимизатором и возвращает `case` и `evaluation`. Отдельной кнопки запуска нет. Демо-данных и загрузки JSON из бенчмарка нет — benchmark остаётся dev-only. Подробности — в [README фронтенда](frontend/README.md) и [README API](services/api/README.md).
 
 ## Запуск с uv
 
@@ -51,13 +52,16 @@ uv run --directory services/benchmark --locked ruff format --check .
 uv run --directory services/benchmark --locked ruff check .
 uv run --directory services/benchmark --locked python -m unittest discover -s . -p 'test_*.py' -v
 uv run --directory services/optimizer --locked python -m unittest discover -s . -p 'test_*.py' -v
+uv run --directory services/api --locked ruff format --check .
+uv run --directory services/api --locked ruff check .
+uv run --directory services/api --locked python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
 CI запускает эти проверки, синтаксическую проверку JavaScript и сборку Docker при push в `main` и pull request в `main`.
 
 ## Docker Compose
 
-Из корня репозитория запустите фронтенд и оптимизатор:
+Из корня репозитория запустите фронтенд, API и оптимизатор:
 
 ```bash
 mkdir -p results
@@ -73,7 +77,7 @@ docker compose up --build
 docker compose --profile benchmark up --build
 ```
 
-Все контейнеры запускаются без root. Переменные `APP_UID` и `APP_GID` задают владельца выходных файлов в соответствии с текущим пользователем (по умолчанию 1000:1000). Оптимизатор и бенчмарк завершаются после выполнения, фронтенд остаётся запущенным. Оптимизатор сохраняет сводку в `results/optimizer.json`, бенчмарк — в `results/baseline.csv`. Чтобы изменить каталог результатов, задайте `RESULTS_DIR`, например `RESULTS_DIR=/tmp/scooter-results docker compose up`.
+Все контейнеры запускаются без root. Переменные `APP_UID` и `APP_GID` задают владельца выходных файлов в соответствии с текущим пользователем (по умолчанию 1000:1000). Оптимизатор и бенчмарк завершаются после выполнения; API и фронтенд остаются запущенными. API доступен только внутри сети Compose, nginx проксирует `/api/` на `api:8000`. Оптимизатор сохраняет сводку в `results/optimizer.json`, бенчмарк — в `results/baseline.csv`. Чтобы изменить каталог результатов, задайте `RESULTS_DIR`, например `RESULTS_DIR=/tmp/scooter-results docker compose up`.
 
 Для запуска одной команды с собственными параметрами:
 
@@ -88,6 +92,7 @@ docker compose run --rm benchmark solve cases/easy_morning_s11.json --output /ou
 
 ```bash
 docker build -t scooter-frontend frontend
+docker build -f services/api/Dockerfile -t scooter-api services
 docker build -t scooter-optimizer services/optimizer
 docker build -t scooter-benchmark services/benchmark
 ```
@@ -99,9 +104,8 @@ mkdir -p results
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/results:/output" scooter-optimizer --level easy --seed 42 --blocks 0 --quiet --out /output/optimizer.json
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/results:/output" scooter-benchmark solve cases/easy_morning_s11.json --output /output/solution.json
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/results:/output" scooter-benchmark evaluate cases/easy_morning_s11.json /output/solution.json
-docker run --rm -p 8080:8080 scooter-frontend
 ```
 
-Оптимизатор и бенчмарк — CLI-программы: контейнеры выполняют команду и завершаются. Фронтенд — статический HTTP-сервер на порту 8080, он работает до остановки контейнера.
+Оптимизатор и бенчмарк — CLI-программы: контейнеры выполняют команду и завершаются. API и фронтенд работают до остановки; frontend-образ проксирует `/api/` на сервис `api`, поэтому запускайте их вместе через Compose.
 
-Docker-образы и CI закреплены по digest: `optimizer` и `benchmark` используют Python 3.15.2, `frontend` — nginx-unprivileged. При обновлении базовых образов обновите digest в соответствующих Dockerfile и CI и повторно выполните проверки.
+Docker-образы и CI закреплены по digest: `optimizer`, `benchmark` и `api` используют Python 3.15.2, `frontend` — nginx-unprivileged. При обновлении базовых образов обновите digest в соответствующих Dockerfile и CI и повторно выполните проверки.
