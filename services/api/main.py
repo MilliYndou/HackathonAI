@@ -13,9 +13,9 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 HERE = Path(__file__).resolve().parent
-OPTIMIZER_DIR = HERE / "optimizer"
-if OPTIMIZER_DIR.is_dir():
-    sys.path.insert(0, str(OPTIMIZER_DIR))
+for optimizer_dir in (HERE / "optimizer", HERE.parent / "optimizer"):
+    if optimizer_dir.is_dir():
+        sys.path.insert(0, str(optimizer_dir))
 
 from scooter_rebalancing import LEVELS, make_scenario, run_scenario  # noqa: E402
 
