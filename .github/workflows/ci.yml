@@ -37,21 +37,13 @@ jobs:
           PYTHONWARNINGS: error::DeprecationWarning,error::PendingDeprecationWarning
         run: uv run --locked python -m unittest discover -s . -p 'test_*.py' -v
 
-  frontend:
-    name: Frontend static checks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check JavaScript syntax
-        run: node --check frontend/app.js
-      - name: Check single-file page and demo data
-        run: python3 frontend/build.py --check
-
   docker:
     name: Docker builds and smoke tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check JavaScript syntax
+        run: node --check frontend/app.js
       - name: Build images
         run: docker compose --profile benchmark build
       - name: Run optimizer
@@ -62,3 +54,14 @@ jobs:
         run: >-
           docker compose run --rm benchmark solve cases/easy_morning_s11.json
           --output /tmp/solution.json
+      - name: Start frontend
+        env:
+          FRONTEND_PORT: 18080
+        run: docker compose up -d --no-build frontend
+      - name: Check frontend
+        run: >-
+          curl --retry 10 --retry-delay 1 --retry-connrefused -fsS
+          http://127.0.0.1:18080/ | grep -q "Scooter City"
+      - name: Stop containers
+        if: always()
+        run: docker compose down
