@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scooter City — scooter rebalancing map</title>
+  <meta name="description" content="Schematic city map: streets, blocks, scooter parking stations, van routes and road closures.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4.5 17.5h9.2a2.3 2.3 0 0 0 2.25-1.83L17.6 8"/>
+            <path d="M14.5 5.5h2.2l1.1 2.5"/>
+            <circle cx="7" cy="17.5" r="3.2"/>
+            <circle cx="17.4" cy="17.5" r="3.2"/>
+            <path d="M10.2 17.5h4"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1 class="brand-title">Scooter City</h1>
+          <span class="brand-sub">scooter rebalancing map</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="select-wrap">
+          <span class="sr-only">Demo scenario</span>
+          <select id="demoSelect"></select>
+        </label>
+        <label class="btn ghost" for="caseInput">Scenario .json</label>
+        <input id="caseInput" type="file" accept=".json,application/json" hidden>
+        <label class="btn ghost" for="evalInput">Evaluation .json</label>
+        <input id="evalInput" type="file" accept=".json,application/json" hidden>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="map-card" aria-label="City map">
+        <div class="map-stage" id="mapStage">
+          <svg id="citySvg" role="img" aria-label="City map: streets, blocks, parking stations and vans"></svg>
+
+          <div class="map-tools map-tools-float" role="group" aria-label="Map zoom">
+            <button class="icon-btn" id="zoomIn" type="button" aria-label="Zoom in">+</button>
+            <button class="icon-btn" id="zoomOut" type="button" aria-label="Zoom out">−</button>
+            <button class="icon-btn" id="zoomReset" type="button" aria-label="Reset zoom">⌂</button>
+          </div>
+
+          <div class="tooltip" id="tooltip" hidden></div>
+          <div class="toast" id="toast" hidden></div>
+          <div class="map-meta" id="mapMeta"></div>
+        </div>
+      </section>
+
+      <footer class="timeline" aria-label="Simulation timeline">
+        <button class="play-btn" id="playBtn" type="button" aria-label="Play">▶</button>
+        <div class="time-readout"><span id="timeNow">00:00</span><span class="time-total" id="timeTotal">/ 00:00</span></div>
+        <input type="range" id="timeRange" min="0" max="1" step="0.05" value="0" aria-label="Simulation time">
+        <label class="speed">×<select id="speedSelect" aria-label="Playback speed">
+          <option value="0.5">0.5</option>
+          <option value="1" selected>1</option>
+          <option value="2">2</option>
+          <option value="4">4</option>
+        </select></label>
+        <div class="truck-legend" id="truckLegend"></div>
+      </footer>
+
+      <aside class="side" aria-label="Scenario metrics">
+        <section class="panel scenario-panel">
+          <div class="panel-title">Scenario</div>
+          <div class="chips" id="scenarioChips"></div>
+          <div class="legend" id="legend" aria-label="Parking types"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title">Summary</div>
+          <div class="metrics" id="metrics"></div>
+          <div class="metrics-extra" id="metricsExtra"></div>
+        </section>
+
+        <section class="panel stations-panel">
+          <div class="panel-head">
+            <span class="panel-title">Parking hubs</span>
+            <span class="panel-note" id="stationsCount"></span>
+          </div>
+          <div class="stations" id="stationList"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <span class="panel-title">Plan progress</span>
+            <span class="badge" id="planBadge">—</span>
+          </div>
+          <div class="progress"><div class="progress-fill" id="planFill"></div></div>
+          <div class="progress-meta" id="planMeta">
+            <span id="planStops">0 / 0 stops</span>
+            <span id="planCoverage">0% target</span>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title">Road closures</div>
+          <div class="events" id="events"><div class="empty-note">No road closures in this scenario</div></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="data/demo-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
