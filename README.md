@@ -7,12 +7,24 @@
 ```text
 services/
   optimizer/   генерация сценария, оптимизация и симуляция маршрутов
-  benchmark/   сценарии, оценщик, базовые решения и тесты
+  benchmark/   dev-only сценарии, оценщик и тесты
+  api/         HTTP-обёртка над optimizer и оценщиком для фронтенда
+frontend/      веб-карта города с маршрутами и таймлайном
 ```
 
 Оптимизатор сопоставляет избыток и дефицит, ищет пути с помощью A*, распределяет задачи между фургонами генетическим алгоритмом и улучшает результат simulated annealing. При перекрытии дорог он моделирует перепланирование.
 
 Оптимизатор принимает как собственные синтетические сценарии, так и вход бенчмарка. В режиме бенчмарка он строит план остановок по направленному графу и учитывает мгновенную погрузку. Маршруты между остановками и перекрытия обрабатывает оценщик бенчмарка: этот режим пока не проверяет собственный маршрутизатор и динамическое перепланирование оптимизатора. Формат и метрики описаны в [документации бенчмарка](services/benchmark/README.md).
+
+## Визуализация
+
+В `frontend/` лежит веб-карта: улицы, парковки, фургоны, маршруты, перекрытия и таймлайн. Запуск из корня репозитория:
+
+```bash
+docker compose up --build frontend
+```
+
+Откройте <http://localhost:8080>. Другой порт задаётся через `FRONTEND_PORT=8081`. В шапке задаются уровень, переход, тип дня и seed; при изменении любого контрола страница сразу отправляет запрос в `services/api`, который генерирует сценарий нативным оптимизатором и возвращает `case` и `evaluation`. Отдельной кнопки запуска нет. Демо-данных и загрузки JSON из бенчмарка нет — benchmark остаётся dev-only. Подробности — в [README фронтенда](frontend/README.md) и [README API](services/api/README.md).
 
 ## Запуск с uv
 
@@ -40,13 +52,16 @@ uv run --directory services/benchmark --locked ruff format --check .
 uv run --directory services/benchmark --locked ruff check .
 uv run --directory services/benchmark --locked python -m unittest discover -s . -p 'test_*.py' -v
 uv run --directory services/optimizer --locked python -m unittest discover -s . -p 'test_*.py' -v
+uv run --directory services/api --locked ruff format --check .
+uv run --directory services/api --locked ruff check .
+uv run --directory services/api --locked python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
-CI запускает эти проверки и сборку Docker при push в `main` и pull request в `main`.
+CI запускает эти проверки, синтаксическую проверку JavaScript и сборку Docker при push в `main` и pull request в `main`.
 
 ## Docker Compose
 
-Из корня репозитория запустите только оптимизатор:
+Из корня репозитория запустите фронтенд, API и оптимизатор:
 
 ```bash
 mkdir -p results
@@ -54,13 +69,15 @@ export APP_UID=$(id -u) APP_GID=$(id -g)
 docker compose up --build
 ```
 
+Фронтенд откроется на <http://localhost:8080> и продолжит работать; оптимизатор завершится после расчёта. Остановить контейнеры можно через `docker compose down`, порт фронтенда меняется через `FRONTEND_PORT`.
+
 Чтобы дополнительно запустить бенчмарк с его собственными baseline-алгоритмами:
 
 ```bash
 docker compose --profile benchmark up --build
 ```
 
-Контейнеры запускаются без root. Переменные `APP_UID` и `APP_GID` задают владельца выходных файлов в соответствии с текущим пользователем (по умолчанию 1000:1000). Обе программы завершаются после выполнения. Оптимизатор сохраняет сводку в `results/optimizer.json`, бенчмарк — в `results/baseline.csv`. Чтобы изменить каталог результатов, задайте `RESULTS_DIR`, например `RESULTS_DIR=/tmp/scooter-results docker compose up`.
+Все контейнеры запускаются без root. Переменные `APP_UID` и `APP_GID` задают владельца выходных файлов в соответствии с текущим пользователем (по умолчанию 1000:1000). Оптимизатор и бенчмарк завершаются после выполнения; API и фронтенд остаются запущенными. API доступен только внутри сети Compose, nginx проксирует `/api/` на `api:8000`. Оптимизатор сохраняет сводку в `results/optimizer.json`, бенчмарк — в `results/baseline.csv`. Чтобы изменить каталог результатов, задайте `RESULTS_DIR`, например `RESULTS_DIR=/tmp/scooter-results docker compose up`.
 
 Для запуска одной команды с собственными параметрами:
 
@@ -74,6 +91,8 @@ docker compose run --rm benchmark solve cases/easy_morning_s11.json --output /ou
 Собирать образы из корня репозитория:
 
 ```bash
+docker build -t scooter-frontend frontend
+docker build -f services/api/Dockerfile -t scooter-api services
 docker build -t scooter-optimizer services/optimizer
 docker build -t scooter-benchmark services/benchmark
 ```
@@ -87,6 +106,6 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/results:/output" scooter-ben
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/results:/output" scooter-benchmark evaluate cases/easy_morning_s11.json /output/solution.json
 ```
 
-Это CLI-программы: контейнеры выполняют команду и завершаются, открытых сетевых портов и постоянно работающих серверов нет.
+Оптимизатор и бенчмарк — CLI-программы: контейнеры выполняют команду и завершаются. API и фронтенд работают до остановки; frontend-образ проксирует `/api/` на сервис `api`, поэтому запускайте их вместе через Compose.
 
-Docker-образы и CI закреплены за Python 3.15.2 по digest. При обновлении Python необходимо обновить его в обоих Dockerfile и CI и повторно выполнить проверки.
+Docker-образы и CI закреплены по digest: `optimizer`, `benchmark` и `api` используют Python 3.15.2, `frontend` — nginx-unprivileged. При обновлении базовых образов обновите digest в соответствующих Dockerfile и CI и повторно выполните проверки.
