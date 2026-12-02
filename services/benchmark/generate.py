@@ -1,12 +1,12 @@
 """Generate reproducible synthetic weekday road graphs and reference cases."""
 
 import argparse
-from collections import Counter
 import hashlib
-from pathlib import Path
 import random
+from collections import Counter
+from pathlib import Path
 
-from benchmark import ROOT, PERIODS, WINDOWS, validate_case, write_json
+from benchmark import PERIODS, ROOT, WINDOWS, validate_case, write_json
 
 LEVELS = {
     "easy": (4, 2, 2, 150, 165, 22, 1),
@@ -15,26 +15,42 @@ LEVELS = {
 }
 KINDS = ("residential", "transit", "business", "leisure")
 TARGET_WEIGHTS = {
-    "morning": (6, 4, 1, 1), "daytime": (1, 2, 6, 5),
-    "evening": (2, 6, 4, 6), "night": (6, 1, 1, 1),
+    "morning": (6, 4, 1, 1),
+    "daytime": (1, 2, 6, 5),
+    "evening": (2, 6, 4, 6),
+    "night": (6, 1, 1, 1),
 }
-NEXT_PERIOD = dict(zip(PERIODS, PERIODS[1:] + PERIODS[:1]))
+NEXT_PERIOD = dict(zip(PERIODS, PERIODS[1:] + PERIODS[:1], strict=False))
 DEFAULT_COUNT = 1000
-TRAFFIC_SPEEDS = dict(zip(PERIODS, (24, 32, 22, 37)))
+TRAFFIC_SPEEDS = dict(zip(PERIODS, (24, 32, 22, 37), strict=False))
 
 
 def base(case_id, difficulty, period):
     return {
-        "version": 2, "id": case_id, "difficulty": difficulty, "period": period,
-        "day_type": "weekday", "deadline_minutes": WINDOWS[period],
-        "synthetic": True, "distance_model": "weighted_graph",
-        "nodes": [], "edges": [], "stations": [], "trucks": [], "events": [],
+        "version": 2,
+        "id": case_id,
+        "difficulty": difficulty,
+        "period": period,
+        "day_type": "weekday",
+        "deadline_minutes": WINDOWS[period],
+        "synthetic": True,
+        "distance_model": "weighted_graph",
+        "nodes": [],
+        "edges": [],
+        "stations": [],
+        "trucks": [],
+        "events": [],
     }
 
 
 def road(source, target, km, minutes):
-    return {"id": f"{source}_{target}", "from": source, "to": target,
-            "distance_km": km, "travel_minutes": minutes}
+    return {
+        "id": f"{source}_{target}",
+        "from": source,
+        "to": target,
+        "distance_km": km,
+        "travel_minutes": minutes,
+    }
 
 
 def truck(i, node):
@@ -47,8 +63,10 @@ def make_case(level, period, seed):
     case = base(f"{level}_{period}_s{seed}", level, period)
     case["seed"] = seed
     ids = [f"n{i:03d}" for i in range(width * height)]
-    case["nodes"] = [{"id": nid, "x_km": i % width * 0.65, "y_km": i // width * 0.65}
-                     for i, nid in enumerate(ids)]
+    case["nodes"] = [
+        {"id": nid, "x_km": i % width * 0.65, "y_km": i // width * 0.65}
+        for i, nid in enumerate(ids)
+    ]
     horizontal = []
     for i, nid in enumerate(ids):
         neighbors = []
@@ -60,8 +78,10 @@ def make_case(level, period, seed):
             km = round(rng.uniform(0.65, 1.05), 2)
             pair = []
             for source, target in ((nid, other), (other, nid)):
-                weights = {slot: round(km / speed * 60 * rng.uniform(0.85, 1.35), 2)
-                           for slot, speed in TRAFFIC_SPEEDS.items()}
+                weights = {
+                    slot: round(km / speed * 60 * rng.uniform(0.85, 1.35), 2)
+                    for slot, speed in TRAFFIC_SPEEDS.items()
+                }
                 edge = road(source, target, km, weights)
                 case["edges"].append(edge)
                 pair.append(edge["id"])
@@ -90,9 +110,16 @@ def make_case(level, period, seed):
         stocks[source] -= 1
         stocks[rng.choice(receivers)] += 1
     case["stations"] = [
-        {"id": f"s{i:03d}", "node_id": node, "kind": KINDS[kind],
-         "available": stock, "target": target}
-        for i, (node, kind, stock, target) in enumerate(zip(parking_nodes, kinds, stocks, targets))
+        {
+            "id": f"s{i:03d}",
+            "node_id": node,
+            "kind": KINDS[kind],
+            "available": stock,
+            "target": target,
+        }
+        for i, (node, kind, stock, target) in enumerate(
+            zip(parking_nodes, kinds, stocks, targets, strict=False)
+        )
     ]
     case["trucks"] = [truck(i, node) for i, node in enumerate(rng.sample(ids, fleet))]
     return case
@@ -110,7 +137,10 @@ def reference_case(name, *, a=6, b=0, period="morning", closure=None, second_sta
     case = base(f"edge_{name}", "edge", period)
     case["nodes"] = [{"id": node} for node in ("A", "B", "C", "D", "X")]
     for source, target, km, minutes in (
-        ("A", "X", 1, 2), ("X", "D", 1, 2), ("X", "C", 1.2, 3), ("C", "D", 1.2, 3),
+        ("A", "X", 1, 2),
+        ("X", "D", 1, 2),
+        ("X", "C", 1.2, 3),
+        ("C", "D", 1.2, 3),
         ("B", "D", 1.5, 3),
     ):
         for left, right in ((source, target), (target, source)):
@@ -137,17 +167,33 @@ def edge_cases():
         (reference_case("balanced", a=0), plan(), 0, 0, 0),
         (reference_case("single_transfer"), plan(a6), 4, 2, 0),
         (reference_case("parallel_vans", b=6), plan(a6, b6), 4, 3.5, 0),
-        (reference_case("capacity_multiple_trips", a=20, second_start="A"), plan(a10 * 2), 12, 6, 0),
+        (
+            reference_case("capacity_multiple_trips", a=20, second_start="A"),
+            plan(a10 * 2),
+            12,
+            6,
+            0,
+        ),
         (reference_case("closure_detour", b=6, closure=1), plan(a6, b6), 8, 4.9, 1),
         (reference_case("closure_at_junction", closure=2), plan(a6), 8, 3.4, 1),
         (reference_case("closure_during_traversal", closure=3), plan(a6), 4, 2, 0),
         (reference_case("traffic_changes_path", period="evening"), plan(a6), 8, 3.4, 0),
-        (reference_case("submitted_detour", closure=1),
-         plan([stop("a", pickup=6), stop("d", drop=6, edge_ids=["A_X", "X_C", "C_D"])]), 8, 3.4, 0),
+        (
+            reference_case("submitted_detour", closure=1),
+            plan([stop("a", pickup=6), stop("d", drop=6, edge_ids=["A_X", "X_C", "C_D"])]),
+            8,
+            3.4,
+            0,
+        ),
     ]
     for case, solution, minutes, km, reroutes in definitions:
-        expected = {"makespan_minutes": minutes, "distance_km": km, "unmet_target": 0,
-                    "reroute_count": reroutes, "complete": True}
+        expected = {
+            "makespan_minutes": minutes,
+            "distance_km": km,
+            "unmet_target": 0,
+            "reroute_count": reroutes,
+            "complete": True,
+        }
         yield case, solution, expected
 
 
@@ -157,9 +203,18 @@ def generate(output, seeds=None, count=None):
     if seeds is not None:
         if count is not None:
             raise ValueError("Choose either count or explicit seeds")
-        if not seeds or any(type(seed) is not int for seed in seeds) or len(set(seeds)) != len(seeds):
+        if (
+            not seeds
+            or any(type(seed) is not int for seed in seeds)
+            or len(set(seeds)) != len(seeds)
+        ):
             raise ValueError("Seeds must be unique integers and nonempty")
-        cases = [make_case(level, period, seed) for level in LEVELS for period in PERIODS for seed in seeds]
+        cases = [
+            make_case(level, period, seed)
+            for level in LEVELS
+            for period in PERIODS
+            for seed in seeds
+        ]
     else:
         count = DEFAULT_COUNT if count is None else count
         if type(count) is not int or count < len(references):
@@ -168,8 +223,10 @@ def generate(output, seeds=None, count=None):
         combinations = [(level, period) for period in PERIODS for level in LEVELS]
         seed_count = (normal_count + len(combinations) - 1) // len(combinations)
         seeds = ([11, 22, 33] + list(range(34, 34 + max(0, seed_count - 3))))[:seed_count]
-        cases = [make_case(*combinations[i % len(combinations)], seeds[i // len(combinations)])
-                 for i in range(normal_count)]
+        cases = [
+            make_case(*combinations[i % len(combinations)], seeds[i // len(combinations)])
+            for i in range(normal_count)
+        ]
     cases.extend(case for case, _, _ in references)
     expected_names = {f"{case['id']}.json" for case in cases}
     existing_names = {file.name for file in (output / "cases").glob("*.json")}
@@ -181,18 +238,28 @@ def generate(output, seeds=None, count=None):
         validate_case(case)
         path = output / "cases" / f"{case['id']}.json"
         write_json(path, case)
-        entries.append({
-            "id": case["id"], "file": f"cases/{path.name}",
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "difficulty": case["difficulty"], "period": case["period"],
-            "stations": len(case["stations"]), "edges": len(case["edges"]),
-            "trucks": len(case["trucks"]), "closures": len(case["events"]),
-        })
+        entries.append(
+            {
+                "id": case["id"],
+                "file": f"cases/{path.name}",
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "difficulty": case["difficulty"],
+                "period": case["period"],
+                "stations": len(case["stations"]),
+                "edges": len(case["edges"]),
+                "trucks": len(case["trucks"]),
+                "closures": len(case["events"]),
+            }
+        )
     for case, solution, expected in references:
-        write_json(output / "reference" / f"{case['id']}.json",
-                   {"solution": solution, "expected": expected})
-    write_json(output / "manifest.json", {"version": 2, "total_cases": len(cases),
-                                          "seeds": seeds, "cases": entries})
+        write_json(
+            output / "reference" / f"{case['id']}.json",
+            {"solution": solution, "expected": expected},
+        )
+    write_json(
+        output / "manifest.json",
+        {"version": 2, "total_cases": len(cases), "seeds": seeds, "cases": entries},
+    )
     counts = dict(Counter(case["difficulty"] for case in cases))
     print(f"Generated {len(cases)} cases: {counts} -> {output}")
 
@@ -201,8 +268,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT)
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--count", type=int, help="Total including nine references (default 1000)")
-    selection.add_argument("--seeds", type=int, nargs="+", help="Twelve scenarios per seed plus nine references")
+    selection.add_argument(
+        "--count", type=int, help="Total including nine references (default 1000)"
+    )
+    selection.add_argument(
+        "--seeds", type=int, nargs="+", help="Twelve scenarios per seed plus nine references"
+    )
     args = parser.parse_args()
     try:
         generate(args.output, args.seeds, args.count)

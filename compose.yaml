@@ -1,0 +1,17 @@
+services:
+  optimizer:
+    build:
+      context: ./services/optimizer
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    command: ["--out", "/output/optimizer.json"]
+    volumes:
+      - ${RESULTS_DIR:-./results}:/output
+
+  benchmark:
+    profiles: ["benchmark"]
+    build:
+      context: ./services/benchmark
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    command: ["run", "--output", "/output/baseline.csv"]
+    volumes:
+      - ${RESULTS_DIR:-./results}:/output

@@ -1,6 +1,6 @@
 # Бенчмарки перераспределения самокатов — версия 2
 
-В архиве 1 000 синтетических будних сценариев. Во всех **150–200 самокатов**, **2–5 фургонов вместимостью 10**, на старте фургоны пустые. Каждый город задан взвешенным графом дорог. Ехать можно только по рёбрам. Каждое ребро имеет длину в километрах и отдельное время проезда для утра, дня, вечера и ночи.
+В наборе 1 000 синтетических будних сценариев. Во всех **150–200 самокатов**, **2–5 фургонов вместимостью 10**, на старте фургоны пустые. Каждый город задан взвешенным графом дорог. Ехать можно только по рёбрам. Каждое ребро имеет длину в километрах и отдельное время проезда для утра, дня, вечера и ночи.
 
 | Группа | Сценарии | Узлы карты | Фургоны | Перекрытия |
 |---|---:|---:|---:|---:|
@@ -13,14 +13,17 @@
 
 ## Быстрый запуск
 
-Нужен Python 3. Включены готовые входы, контрольные ответы, результаты и исходники. Команды ниже выполняются из папки, куда распаковали архив.
+Команды выполняются из каталога `services/benchmark`; при первом запуске `uv` создаст окружение сервиса:
 
 ```bash
-python3 benchmarks/benchmark.py evaluate benchmarks/cases/edge_closure_detour.json benchmarks/results/example_solution.json
-python3 benchmarks/benchmark.py solve benchmarks/cases/easy_morning_s11.json --output /tmp/scooter-solution.json
-python3 benchmarks/benchmark.py run --solutions benchmarks/results/solutions
-python3 -m unittest discover -s benchmarks -p 'test_*.py' -v
+uv run --locked python benchmark.py solve cases/easy_morning_s11.json --output /tmp/scooter-solution.json
+uv run --locked python benchmark.py evaluate cases/easy_morning_s11.json /tmp/scooter-solution.json
+uv run --locked python benchmark.py run --solutions results/solutions
+uv run --locked python benchmark.py run --optimizer ../optimizer/scooter_rebalancing.py --output /tmp/comparison.csv
+uv run --locked python -m unittest discover -s . -p 'test_*.py' -v
 ```
+
+`benchmark.py run --optimizer ../optimizer/scooter_rebalancing.py` дополнительно запускает оптимизатор для каждого сценария и записывает его результаты рядом с baseline. Время optimizer включает запуск дочернего процесса. Оптимизатор передаёт остановки, а маршрутизатор оценщика обрабатывает дороги и перекрытия.
 
 `benchmark.py run` записывает `results/baseline.csv` с двумя методами для каждого сценария. `no_op` ничего не перевозит. `greedy` строит допустимый план простым жадным методом и использует поиск по графу. Это ориентиры для сравнения, глобальный оптимум не рассчитывается. `generate.py` воспроизводит набор. Для своего набора используйте `generate.py --count 250 --output /tmp/scooter-cases` или `--seeds 101 202 303`. Манифест содержит SHA-256 каждого входа.
 
@@ -35,7 +38,7 @@ python3 -m unittest discover -s benchmarks -p 'test_*.py' -v
 | `events` | Перекрытия с временем `at_minute` от начала поездки и списком закрываемых `edge_ids`. Событие применяется до новых въездов на ребро в ту же минуту. |
 | `period`, `deadline_minutes` | Ключ весов графа и время, к которому нужно завершить поездки. |
 
-Если ваш прототип использует имена из README проекта, соответствия такие: `stations → zones`, `available → current`, `trucks → vans`, `daytime → day`. При переименовании периода меняйте и ключи в `travel_minutes`.
+При адаптации прототипа соответствия названий такие: `stations → zones`, `available → current`, `trucks → vans`, `daytime → day`. При переименовании периода меняйте и ключи в `travel_minutes`.
 
 ### Как сдать маршрут оценщику
 

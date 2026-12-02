@@ -2,11 +2,11 @@
 
 import copy
 import hashlib
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
-from benchmark import ROOT, PERIODS, RoadGraph, evaluate, read_json, validate_case
+from benchmark import PERIODS, ROOT, RoadGraph, evaluate, read_json, validate_case
 from generate import edge_cases, generate, make_case, plan, reference_case, stop
 
 
@@ -53,8 +53,9 @@ class GraphEvaluatorTests(unittest.TestCase):
         # Give two starting vans competing routes where the first van listed arrives second.
         case["stations"][0]["available"] = 144
         case["stations"][2]["available"] = 6
-        moves = plan([stop("d", pickup=1), stop("b", drop=1)],
-                     [stop("d", pickup=6), stop("b", drop=6)])
+        moves = plan(
+            [stop("d", pickup=1), stop("b", drop=1)], [stop("d", pickup=6), stop("b", drop=6)]
+        )
         with self.assertRaisesRegex(ValueError, r"v0: insufficient stock"):
             evaluate(case, moves)
 
@@ -106,7 +107,9 @@ class GeneratorTests(unittest.TestCase):
                 validate_case(case)
                 if case["difficulty"] != "edge":
                     self.assertTrue(case["events"])
-                    self.assertTrue(any(len(set(e["travel_minutes"].values())) > 1 for e in case["edges"]))
+                    self.assertTrue(
+                        any(len(set(e["travel_minutes"].values())) > 1 for e in case["edges"])
+                    )
 
     def test_custom_generation_has_all_periods_and_no_mix(self):
         with tempfile.TemporaryDirectory() as folder:

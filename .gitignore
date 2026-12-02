@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.ruff_cache/
+*.py[cod]
+results.json
+services/benchmark/results/
+.DS_Store
+
+/results/

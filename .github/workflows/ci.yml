@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python / ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    container: python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [optimizer, benchmark]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.17"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Check formatting
+        run: uv run --locked ruff format --check .
+      - name: Lint
+        run: uv run --locked ruff check .
+      - name: Test
+        env:
+          PYTHONWARNINGS: error::DeprecationWarning,error::PendingDeprecationWarning
+        run: uv run --locked python -m unittest discover -s . -p 'test_*.py' -v
+
+  docker:
+    name: Docker builds and smoke tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build images
+        run: docker compose --profile benchmark build
+      - name: Run optimizer
+        run: >-
+          docker compose run --rm optimizer --level easy --seed 42 --blocks 0
+          --quiet --out /tmp/optimizer.json
+      - name: Run benchmark
+        run: >-
+          docker compose run --rm benchmark solve cases/easy_morning_s11.json
+          --output /tmp/solution.json

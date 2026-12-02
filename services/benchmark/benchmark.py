@@ -1,18 +1,20 @@
 """Generate comparable metrics by replaying scooter routes on a weighted road graph."""
 
 import argparse
-from collections import defaultdict
 import csv
-from functools import lru_cache
-from heapq import heappop, heappush
 import json
 import math
-from pathlib import Path
+import subprocess
+import tempfile
 import time
+from collections import defaultdict
+from functools import lru_cache
+from heapq import heappop, heappush
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PERIODS = ("morning", "daytime", "evening", "night")
-WINDOWS = dict(zip(PERIODS, (180, 420, 300, 540)))
+WINDOWS = dict(zip(PERIODS, (180, 420, 300, 540), strict=False))
 EPS = 1e-9
 
 
@@ -71,14 +73,23 @@ def validate_case(case):
     if not 2 <= len(trucks) <= 5:
         raise ValueError("Expected 2–5 trucks")
     for truck in trucks.values():
-        if truck["start_node_id"] not in nodes or truck["capacity"] != 10 or truck["initial_load"] != 0:
+        if (
+            truck["start_node_id"] not in nodes
+            or truck["capacity"] != 10
+            or truck["initial_load"] != 0
+        ):
             raise ValueError(f"{truck['id']}: expected a valid start and an empty 10-scooter truck")
 
     for event in case["events"]:
         minute = event["at_minute"]
         positive(minute, "closure time")
         ids = event["edge_ids"]
-        if minute >= horizon or not ids or len(set(ids)) != len(ids) or any(i not in roads for i in ids):
+        if (
+            minute >= horizon
+            or not ids
+            or len(set(ids)) != len(ids)
+            or any(i not in roads for i in ids)
+        ):
             raise ValueError("Invalid road closure")
 
 
@@ -93,7 +104,7 @@ class RoadGraph:
     def minutes(self, edge):
         return edge["travel_minutes"][self.period]
 
-    @lru_cache(maxsize=16384)
+    @lru_cache(maxsize=16384)  # noqa: B019 - bounded cache preserves existing routing behavior
     def path(self, source, target, closed=frozenset()):
         """Return edge IDs, minutes and kilometers on the fastest available path."""
         queue = [(0.0, 0.0, source)]
@@ -123,7 +134,11 @@ class RoadGraph:
 
 
 def parse_routes(solution, trucks, stations):
-    if not isinstance(solution, dict) or set(solution) != {"routes"} or not isinstance(solution["routes"], list):
+    if (
+        not isinstance(solution, dict)
+        or set(solution) != {"routes"}
+        or not isinstance(solution["routes"], list)
+    ):
         raise ValueError("Solution must contain only a list of routes")
     plans = {}
     for route in solution["routes"]:
@@ -133,13 +148,18 @@ def parse_routes(solution, trucks, stations):
         if tid not in trucks or tid in plans or not isinstance(stops, list):
             raise ValueError(f"Unknown or repeated truck, or invalid stops: {tid}")
         for stop in stops:
-            if (not isinstance(stop, dict) or set(stop) - {"station_id", "pickup", "drop", "edge_ids"}
-                    or stop.get("station_id") not in stations):
+            if (
+                not isinstance(stop, dict)
+                or set(stop) - {"station_id", "pickup", "drop", "edge_ids"}
+                or stop.get("station_id") not in stations
+            ):
                 raise ValueError("Invalid stop fields or station")
             integer(stop.get("pickup", 0), "pickup")
             integer(stop.get("drop", 0), "drop")
-            if "edge_ids" in stop and (not isinstance(stop["edge_ids"], list)
-                                       or any(not isinstance(edge, str) for edge in stop["edge_ids"])):
+            if "edge_ids" in stop and (
+                not isinstance(stop["edge_ids"], list)
+                or any(not isinstance(edge, str) for edge in stop["edge_ids"])
+            ):
                 raise ValueError("edge_ids must be a list of strings")
         plans[tid] = stops
     return plans
@@ -157,10 +177,19 @@ def evaluate(case, solution):
     queue = []
     for tid, truck in trucks.items():
         states[tid] = {
-            "truck_id": tid, "node": truck["start_node_id"], "load": truck["initial_load"],
-            "distance_km": 0.0, "minutes": 0.0, "edge_ids": [], "traversals": [], "visits": [],
-            "stop_index": 0, "leg_edge_index": 0, "previous_route": None,
-            "reroutes": [], "unserved_stops": [],
+            "truck_id": tid,
+            "node": truck["start_node_id"],
+            "load": truck["initial_load"],
+            "distance_km": 0.0,
+            "minutes": 0.0,
+            "edge_ids": [],
+            "traversals": [],
+            "visits": [],
+            "stop_index": 0,
+            "leg_edge_index": 0,
+            "previous_route": None,
+            "reroutes": [],
+            "unserved_stops": [],
         }
         heappush(queue, (0.0, tid))
     events = sorted(case["events"], key=lambda event: event["at_minute"])
@@ -190,25 +219,35 @@ def evaluate(case, solution):
                 remaining = path[0] if path is not None else None
                 previous = state["previous_route"]
                 if previous is not None and closed.intersection(previous):
-                    state["reroutes"].append({
-                        "at_minute": minute, "node_id": current, "station_id": sid,
-                        "closed_edge_ids": sorted(closed.intersection(previous)),
-                        "new_edge_ids": list(remaining) if remaining is not None else None,
-                    })
+                    state["reroutes"].append(
+                        {
+                            "at_minute": minute,
+                            "node_id": current,
+                            "station_id": sid,
+                            "closed_edge_ids": sorted(closed.intersection(previous)),
+                            "new_edge_ids": list(remaining) if remaining is not None else None,
+                        }
+                    )
             if remaining is None:
-                state["unserved_stops"] = [s["station_id"] for s in stops[state["stop_index"]:]]
+                state["unserved_stops"] = [s["station_id"] for s in stops[state["stop_index"] :]]
                 break
             if remaining:
                 edge = graph.edges.get(remaining[0])
                 if edge is None or edge["from"] != current or edge["id"] in closed:
-                    raise ValueError(f"{tid}: invalid or closed edge {remaining[0]} at minute {minute:g}")
+                    raise ValueError(
+                        f"{tid}: invalid or closed edge {remaining[0]} at minute {minute:g}"
+                    )
                 arrival = minute + graph.minutes(edge)
                 if arrival > case["deadline_minutes"] + EPS:
                     raise ValueError(f"{tid}: deadline exceeded")
                 state["edge_ids"].append(edge["id"])
-                state["traversals"].append({
-                    "edge_id": edge["id"], "depart_minute": minute, "arrive_minute": arrival,
-                })
+                state["traversals"].append(
+                    {
+                        "edge_id": edge["id"],
+                        "depart_minute": minute,
+                        "arrive_minute": arrival,
+                    }
+                )
                 state["distance_km"] += edge["distance_km"]
                 state["node"] = edge["to"]
                 state["leg_edge_index"] += 1
@@ -223,15 +262,31 @@ def evaluate(case, solution):
                 raise ValueError(f"{tid}: capacity exceeded")
             stock[sid] += drop - pickup
             state["load"] = load
-            state["visits"].append({"station_id": sid, "at_minute": minute,
-                                    "pickup": pickup, "drop": drop, "load_after": load,
-                                    "edges_traversed": len(state["edge_ids"])})
+            state["visits"].append(
+                {
+                    "station_id": sid,
+                    "at_minute": minute,
+                    "pickup": pickup,
+                    "drop": drop,
+                    "load_after": load,
+                    "edges_traversed": len(state["edge_ids"]),
+                }
+            )
             state["stop_index"] += 1
             state["leg_edge_index"] = 0
             state["previous_route"] = None
 
-    route_fields = ("truck_id", "edge_ids", "traversals", "visits", "minutes",
-                    "distance_km", "load", "reroutes", "unserved_stops")
+    route_fields = (
+        "truck_id",
+        "edge_ids",
+        "traversals",
+        "visits",
+        "minutes",
+        "distance_km",
+        "load",
+        "reroutes",
+        "unserved_stops",
+    )
     routes = [{key: state[key] for key in route_fields} for state in states.values()]
     target = sum(s["target"] for s in stations.values())
     unmet = sum(max(0, s["target"] - stock[sid]) for sid, s in stations.items())
@@ -242,7 +297,8 @@ def evaluate(case, solution):
         "distance_km": sum(route["distance_km"] for route in routes),
         "vehicle_minutes": sum(route["minutes"] for route in routes),
         "reroute_count": sum(len(route["reroutes"]) for route in routes),
-        "complete": unmet == 0 and all(not route["unserved_stops"] and route["load"] == 0 for route in routes),
+        "complete": unmet == 0
+        and all(not route["unserved_stops"] and route["load"] == 0 for route in routes),
         "final_stock": stock,
         "routes": routes,
     }
@@ -282,7 +338,9 @@ def greedy(case):
             if not candidates:
                 break
             finish, _, tid, source, count = min(candidates)
-            stops[tid].extend([{"station_id": source, "pickup": count}, {"station_id": dest, "drop": count}])
+            stops[tid].extend(
+                [{"station_id": source, "pickup": count}, {"station_id": dest, "drop": count}]
+            )
             balance[source] -= count
             balance[dest] += count
             times[tid] = finish
@@ -302,35 +360,92 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def run_optimizer(case_path, script):
+    with tempfile.TemporaryDirectory() as folder:
+        solution = Path(folder) / "solution.json"
+        result = subprocess.run(
+            [
+                "uv",
+                "run",
+                "--directory",
+                str(script.resolve().parent),
+                "--locked",
+                "python",
+                str(script.resolve()),
+                "--case",
+                str(case_path.resolve()),
+                "--out",
+                str(solution),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        if result.returncode:
+            raise ValueError(f"Optimizer failed: {result.stderr.strip()}")
+        return read_json(solution)
+
+
 def run_suite(args):
     paths = sorted(args.cases.glob("*.json"))
     if not paths:
         raise ValueError(f"No case files in {args.cases}")
-    fields = ["case_id", "difficulty", "period", "method", "status", "complete", "unmet_target",
-              "target_coverage", "makespan_minutes", "distance_km", "vehicle_minutes",
-              "reroute_count", "runtime_ms", "error"]
+    fields = [
+        "case_id",
+        "difficulty",
+        "period",
+        "method",
+        "status",
+        "complete",
+        "unmet_target",
+        "target_coverage",
+        "makespan_minutes",
+        "distance_km",
+        "vehicle_minutes",
+        "reroute_count",
+        "runtime_ms",
+        "error",
+    ]
     failures = 0
+    methods = ("no_op", "greedy", "optimizer") if args.optimizer else ("no_op", "greedy")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         for path in paths:
             case = read_json(path)
-            for method in ("no_op", "greedy"):
-                row = {"case_id": case["id"], "difficulty": case["difficulty"],
-                       "period": case["period"], "method": method}
+            for method in methods:
+                row = {
+                    "case_id": case["id"],
+                    "difficulty": case["difficulty"],
+                    "period": case["period"],
+                    "method": method,
+                }
                 started = time.perf_counter()
                 try:
-                    solution = {"routes": []} if method == "no_op" else greedy(case)
+                    if method == "no_op":
+                        solution = {"routes": []}
+                    elif method == "greedy":
+                        solution = greedy(case)
+                    else:
+                        solution = run_optimizer(path, args.optimizer)
                     row.update(evaluate(case, solution), status="ok")
                     if args.solutions:
                         write_json(args.solutions / f"{case['id']}.{method}.json", solution)
-                except (ValueError, KeyError, TypeError) as error:
+                except (
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    OSError,
+                    subprocess.TimeoutExpired,
+                ) as error:
                     failures += 1
                     row.update(status="error", error=str(error))
                 row["runtime_ms"] = (time.perf_counter() - started) * 1000
                 writer.writerow(row)
-    print(f"{len(paths)} cases, {2 * len(paths)} runs, {failures} errors -> {args.output}")
+    print(
+        f"{len(paths)} cases, {len(methods) * len(paths)} runs, {failures} errors -> {args.output}"
+    )
     return int(bool(failures))
 
 
@@ -341,6 +456,7 @@ def main():
     run.add_argument("--cases", type=Path, default=ROOT / "cases")
     run.add_argument("--output", type=Path, default=ROOT / "results" / "baseline.csv")
     run.add_argument("--solutions", type=Path)
+    run.add_argument("--optimizer", type=Path, help="Path to optimizer CLI")
     solve = commands.add_parser("solve", help="Produce a baseline solution")
     solve.add_argument("case", type=Path)
     solve.add_argument("--output", type=Path, required=True)
