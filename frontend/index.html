@@ -50,7 +50,7 @@
           </div>
 
           <div class="tooltip" id="tooltip" hidden></div>
-          <div class="toast" id="toast" hidden></div>
+          <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
           <div class="map-meta" id="mapMeta"></div>
         </div>
       </section>
@@ -58,7 +58,7 @@
       <footer class="timeline" aria-label="Simulation timeline">
         <button class="play-btn" id="playBtn" type="button" aria-label="Play">▶</button>
         <div class="time-readout"><span id="timeNow">00:00</span><span class="time-total" id="timeTotal">/ 00:00</span></div>
-        <input type="range" id="timeRange" min="0" max="1" step="0.05" value="0" aria-label="Simulation time">
+        <input type="range" id="timeRange" min="0" max="1" step="0.01" value="0" aria-label="Simulation time">
         <label class="speed">×<select id="speedSelect" aria-label="Playback speed">
           <option value="0.5">0.5</option>
           <option value="1" selected>1</option>

@@ -37,6 +37,16 @@ jobs:
           PYTHONWARNINGS: error::DeprecationWarning,error::PendingDeprecationWarning
         run: uv run --locked python -m unittest discover -s . -p 'test_*.py' -v
 
+  frontend:
+    name: Frontend static checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check JavaScript syntax
+        run: node --check frontend/app.js
+      - name: Check single-file page and demo data
+        run: python3 frontend/build.py --check
+
   docker:
     name: Docker builds and smoke tests
     runs-on: ubuntu-latest

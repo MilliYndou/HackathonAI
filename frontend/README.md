@@ -9,6 +9,18 @@ A standalone visualization for the Scooter rebalancing project. It renders a sch
 
 Both work locally through `file://`; no server or internet connection is required. The default demo is `hard_morning_s45` with the optimizer plan.
 
+## Build
+
+`index.html` is the source page. After editing `styles.css`, `app.js` or `data/demo-data.js`, regenerate the single-file version from the repository root:
+
+```bash
+python3 frontend/build.py            # rebuild scooter-city.html
+python3 frontend/build.py --check    # verify sync and demo-data consistency
+python3 frontend/build.py --demos    # regenerate demos with uv, then rebuild
+```
+
+`--demos` runs the optimizer (seed 42) and the benchmark evaluator for the three demo cases, rewrites `data/demo-data.js` in the compact form used by the page, validates every route and stock change, and rebuilds the standalone page. `--check` performs the same validation without running either service and fails if `scooter-city.html` is out of date. CI runs `--check` on every pull request.
+
 ## What it shows
 
 - A full-bleed city map with a street hierarchy (`LINE` / `DRIVE` labels), blocks, houses, fir trees and offices.
@@ -70,3 +82,6 @@ Pass no evaluation to render the city without routes; the timeline will be disab
 - `app.js` normalizes the data, builds the SVG layers (blocks → roads → routes → stations → vans) and updates state over time.
 - `data/demo-data.js` contains compact slices of three scenarios and their evaluations.
 - `styles.css` uses the `#191A20` / `#24AE66` / `#E3B82A` palette and stacks the map, timeline and panels on narrow screens.
+- `build.py` inlines the sources into `scooter-city.html`, validates the embedded routes and metrics, and can regenerate the demo data.
+
+The page accepts the evaluator output as-is: metrics at the top level (`makespan_minutes`, `distance_km`, `complete`, …) and `routes[]` with `traversals[].edge_id` / `depart_minute` / `arrive_minute` and `visits[].station_id` / `at_minute`. The compact demo form (`edge` / `depart` / `arrive`, `station` / `at`) is also understood.

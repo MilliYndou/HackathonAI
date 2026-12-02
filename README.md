@@ -8,11 +8,26 @@
 services/
   optimizer/   генерация сценария, оптимизация и симуляция маршрутов
   benchmark/   сценарии, оценщик, базовые решения и тесты
+frontend/      автономная HTML-карта города с маршрутами и таймлайном
 ```
 
 Оптимизатор сопоставляет избыток и дефицит, ищет пути с помощью A*, распределяет задачи между фургонами генетическим алгоритмом и улучшает результат simulated annealing. При перекрытии дорог он моделирует перепланирование.
 
 Оптимизатор принимает как собственные синтетические сценарии, так и вход бенчмарка. В режиме бенчмарка он строит план остановок по направленному графу и учитывает мгновенную погрузку. Маршруты между остановками и перекрытия обрабатывает оценщик бенчмарка: этот режим пока не проверяет собственный маршрутизатор и динамическое перепланирование оптимизатора. Формат и метрики описаны в [документации бенчмарка](services/benchmark/README.md).
+
+## Визуализация
+
+В `frontend/` лежит автономная HTML-карта: улицы, парковки, фургоны, маршруты, перекрытия и таймлайн. Откройте `frontend/index.html` напрямую в браузере (`file://`) — сервер и интернет не нужны. В шапке можно выбрать один из трёх демо-сценариев или загрузить свои `Scenario .json` и `Evaluation .json` из бенчмарка.
+
+`frontend/scooter-city.html` — та же страница одним файлом со встроенными CSS, JavaScript и демо-данными. После правок в `styles.css`, `app.js` или `data/demo-data.js` пересоберите её:
+
+```bash
+python3 frontend/build.py            # пересобрать scooter-city.html
+python3 frontend/build.py --check    # проверить синхронизацию и целостность демо-данных
+python3 frontend/build.py --demos    # перегенерировать демо через optimizer (seed 42) и оценщик
+```
+
+Для `--demos` нужен `uv`: скрипт прогоняет `services/optimizer` и `services/benchmark` на трёх сценариях и пересобирает однофайловую страницу. Подробности — в [README фронтенда](frontend/README.md).
 
 ## Запуск с uv
 
@@ -40,9 +55,10 @@ uv run --directory services/benchmark --locked ruff format --check .
 uv run --directory services/benchmark --locked ruff check .
 uv run --directory services/benchmark --locked python -m unittest discover -s . -p 'test_*.py' -v
 uv run --directory services/optimizer --locked python -m unittest discover -s . -p 'test_*.py' -v
+python3 frontend/build.py --check
 ```
 
-CI запускает эти проверки и сборку Docker при push в `main` и pull request в `main`.
+CI запускает эти проверки, синтаксическую проверку JavaScript и сборку Docker при push в `main` и pull request в `main`.
 
 ## Docker Compose
 

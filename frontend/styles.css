@@ -860,9 +860,10 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
 @media (max-width: 720px) {
   .app { padding: 10px 10px 12px; gap: 10px; }
   .topbar { flex-wrap: wrap; }
-  .topbar-actions { width: 100%; }
-  .select-wrap { flex: 1; }
-  .select-wrap select { width: 100%; max-width: none; }
+  .topbar-actions { width: 100%; flex-wrap: wrap; }
+  .select-wrap { flex: 1 1 100%; min-width: 0; }
+  .select-wrap select { width: 100%; max-width: none; min-width: 0; }
+  .topbar-actions .btn { flex: 1 1 0; justify-content: center; }
   .brand-sub { display: none; }
   .side { grid-template-columns: 1fr; }
   .map-tools-float { top: 8px; right: 8px; }

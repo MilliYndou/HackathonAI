@@ -48,7 +48,6 @@
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const num = (value, fallback = 0) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
-  const esc = (value) => String(value);
 
   function svgEl(tag, attrs = {}, parent = null) {
     const node = document.createElementNS(NS, tag);
@@ -869,6 +868,12 @@
     applyView();
   }
 
+  function markerScale() {
+    const compact = stage.clientWidth < 700;
+    const k = view.baseK * view.zoom;
+    return (compact ? 0.7 : 1) / k;
+  }
+
   function applyView() {
     if (!model || !model.viewport) return;
     const k = view.baseK * view.zoom;
@@ -877,14 +882,13 @@
       `translate(${view.baseTx + view.panX} ${view.baseTy + view.panY}) scale(${k})`,
     );
 
-    const compact = stage.clientWidth < 700;
-    svgRoot.classList.toggle("compact", compact);
-    const markerScale = compact ? 0.7 : 1;
+    svgRoot.classList.toggle("compact", stage.clientWidth < 700);
+    const scale = markerScale();
 
     for (const group of model.viewport.querySelectorAll(".world-marker")) {
       const x = Number(group.dataset.x) || 0;
       const y = Number(group.dataset.y) || 0;
-      group.setAttribute("transform", `translate(${x} ${y}) scale(${markerScale / k})`);
+      group.setAttribute("transform", `translate(${x} ${y}) scale(${scale})`);
     }
   }
 
@@ -985,13 +989,13 @@
   }
 
   function updateTrucks(time) {
-    const k = view.baseK * view.zoom;
+    const scale = markerScale();
     for (const route of model.routes) {
       if (!route.truckEl) continue;
       const position = truckPosition(route, time);
       route.truckEl.dataset.x = position.x;
       route.truckEl.dataset.y = position.y;
-      route.truckEl.setAttribute("transform", `translate(${position.x} ${position.y}) scale(${1 / k})`);
+      route.truckEl.setAttribute("transform", `translate(${position.x} ${position.y}) scale(${scale})`);
     }
   }
 
@@ -1201,6 +1205,26 @@
     renderLegend();
   }
 
+  function roadLabel(edgeIds) {
+    const seen = new Set();
+    const labels = [];
+    for (const edgeId of edgeIds) {
+      const parts = edgeId.split("_");
+      if (parts.length !== 2) {
+        if (!seen.has(edgeId)) {
+          seen.add(edgeId);
+          labels.push(edgeId);
+        }
+        continue;
+      }
+      const key = [parts[0], parts[1]].sort().join("_");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      labels.push(`${parts[0]} ↔ ${parts[1]}`);
+    }
+    return labels.join(", ");
+  }
+
   function renderEvents() {
     const container = $("#events");
     container.innerHTML = "";
@@ -1213,8 +1237,7 @@
     for (const event of events) {
       const row = htmlEl("div", "event pending");
       row.appendChild(htmlEl("span", "ev-time", `${event.at.toFixed(0)} min`));
-      const road = htmlEl("span", "ev-road", event.edges[0].replace("_", " ↔ "));
-      row.appendChild(road);
+      row.appendChild(htmlEl("span", "ev-road", roadLabel(event.edges)));
       container.appendChild(row);
       event.rowEl = row;
     }
@@ -1414,7 +1437,8 @@
     const truckIds = new Set(model.trucks.map((truck) => truck.id));
     return evaluation.routes.every((route) => {
       if (!truckIds.has(route.truck_id)) return false;
-      return route.traversals.every((traversal) => model.edges.has(traversal.edge));
+      if (!route.traversals.every((traversal) => model.edges.has(traversal.edge))) return false;
+      return route.visits.every((visit) => model.stationById.has(visit.station));
     });
   }
 

@@ -867,9 +867,10 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
 @media (max-width: 720px) {
   .app { padding: 10px 10px 12px; gap: 10px; }
   .topbar { flex-wrap: wrap; }
-  .topbar-actions { width: 100%; }
-  .select-wrap { flex: 1; }
-  .select-wrap select { width: 100%; max-width: none; }
+  .topbar-actions { width: 100%; flex-wrap: wrap; }
+  .select-wrap { flex: 1 1 100%; min-width: 0; }
+  .select-wrap select { width: 100%; max-width: none; min-width: 0; }
+  .topbar-actions .btn { flex: 1 1 0; justify-content: center; }
   .brand-sub { display: none; }
   .side { grid-template-columns: 1fr; }
   .map-tools-float { top: 8px; right: 8px; }
@@ -903,11 +904,11 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4.5 17.5h9.2a2.3 2.3 0 0 0 2.25-1.83L17.6 8" />
-            <path d="M14.5 5.5h2.2l1.1 2.5" />
-            <circle cx="7" cy="17.5" r="3.2" />
-            <circle cx="17.4" cy="17.5" r="3.2" />
-            <path d="M10.2 17.5h4" />
+            <path d="M4.5 17.5h9.2a2.3 2.3 0 0 0 2.25-1.83L17.6 8"/>
+            <path d="M14.5 5.5h2.2l1.1 2.5"/>
+            <circle cx="7" cy="17.5" r="3.2"/>
+            <circle cx="17.4" cy="17.5" r="3.2"/>
+            <path d="M10.2 17.5h4"/>
           </svg>
         </span>
         <div class="brand-text">
@@ -931,7 +932,7 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
     <main class="workspace">
       <section class="map-card" aria-label="City map">
         <div class="map-stage" id="mapStage">
-          <svg id="citySvg" role="img" aria-label="City map: streets, blocks, parking stations and vans" />
+          <svg id="citySvg" role="img" aria-label="City map: streets, blocks, parking stations and vans"></svg>
 
           <div class="map-tools map-tools-float" role="group" aria-label="Map zoom">
             <button class="icon-btn" id="zoomIn" type="button" aria-label="Zoom in">+</button>
@@ -940,7 +941,7 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
           </div>
 
           <div class="tooltip" id="tooltip" hidden></div>
-          <div class="toast" id="toast" hidden></div>
+          <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
           <div class="map-meta" id="mapMeta"></div>
         </div>
       </section>
@@ -948,7 +949,7 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
       <footer class="timeline" aria-label="Simulation timeline">
         <button class="play-btn" id="playBtn" type="button" aria-label="Play">▶</button>
         <div class="time-readout"><span id="timeNow">00:00</span><span class="time-total" id="timeTotal">/ 00:00</span></div>
-        <input type="range" id="timeRange" min="0" max="1" step="0.05" value="0" aria-label="Simulation time">
+        <input type="range" id="timeRange" min="0" max="1" step="0.01" value="0" aria-label="Simulation time">
         <label class="speed">×<select id="speedSelect" aria-label="Playback speed">
           <option value="0.5">0.5</option>
           <option value="1" selected>1</option>
@@ -1051,7 +1052,6 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const num = (value, fallback = 0) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
-  const esc = (value) => String(value);
 
   function svgEl(tag, attrs = {}, parent = null) {
     const node = document.createElementNS(NS, tag);
@@ -1872,6 +1872,12 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
     applyView();
   }
 
+  function markerScale() {
+    const compact = stage.clientWidth < 700;
+    const k = view.baseK * view.zoom;
+    return (compact ? 0.7 : 1) / k;
+  }
+
   function applyView() {
     if (!model || !model.viewport) return;
     const k = view.baseK * view.zoom;
@@ -1880,14 +1886,13 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
       `translate(${view.baseTx + view.panX} ${view.baseTy + view.panY}) scale(${k})`,
     );
 
-    const compact = stage.clientWidth < 700;
-    svgRoot.classList.toggle("compact", compact);
-    const markerScale = compact ? 0.7 : 1;
+    svgRoot.classList.toggle("compact", stage.clientWidth < 700);
+    const scale = markerScale();
 
     for (const group of model.viewport.querySelectorAll(".world-marker")) {
       const x = Number(group.dataset.x) || 0;
       const y = Number(group.dataset.y) || 0;
-      group.setAttribute("transform", `translate(${x} ${y}) scale(${markerScale / k})`);
+      group.setAttribute("transform", `translate(${x} ${y}) scale(${scale})`);
     }
   }
 
@@ -1988,13 +1993,13 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
   }
 
   function updateTrucks(time) {
-    const k = view.baseK * view.zoom;
+    const scale = markerScale();
     for (const route of model.routes) {
       if (!route.truckEl) continue;
       const position = truckPosition(route, time);
       route.truckEl.dataset.x = position.x;
       route.truckEl.dataset.y = position.y;
-      route.truckEl.setAttribute("transform", `translate(${position.x} ${position.y}) scale(${1 / k})`);
+      route.truckEl.setAttribute("transform", `translate(${position.x} ${position.y}) scale(${scale})`);
     }
   }
 
@@ -2204,6 +2209,26 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
     renderLegend();
   }
 
+  function roadLabel(edgeIds) {
+    const seen = new Set();
+    const labels = [];
+    for (const edgeId of edgeIds) {
+      const parts = edgeId.split("_");
+      if (parts.length !== 2) {
+        if (!seen.has(edgeId)) {
+          seen.add(edgeId);
+          labels.push(edgeId);
+        }
+        continue;
+      }
+      const key = [parts[0], parts[1]].sort().join("_");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      labels.push(`${parts[0]} ↔ ${parts[1]}`);
+    }
+    return labels.join(", ");
+  }
+
   function renderEvents() {
     const container = $("#events");
     container.innerHTML = "";
@@ -2216,8 +2241,7 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
     for (const event of events) {
       const row = htmlEl("div", "event pending");
       row.appendChild(htmlEl("span", "ev-time", `${event.at.toFixed(0)} min`));
-      const road = htmlEl("span", "ev-road", event.edges[0].replace("_", " ↔ "));
-      row.appendChild(road);
+      row.appendChild(htmlEl("span", "ev-road", roadLabel(event.edges)));
       container.appendChild(row);
       event.rowEl = row;
     }
@@ -2417,7 +2441,8 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
     const truckIds = new Set(model.trucks.map((truck) => truck.id));
     return evaluation.routes.every((route) => {
       if (!truckIds.has(route.truck_id)) return false;
-      return route.traversals.every((traversal) => model.edges.has(traversal.edge));
+      if (!route.traversals.every((traversal) => model.edges.has(traversal.edge))) return false;
+      return route.visits.every((visit) => model.stationById.has(visit.station));
     });
   }
 
