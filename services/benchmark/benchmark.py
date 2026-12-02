@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PERIODS = ("morning", "daytime", "evening", "night")
+DAY_TYPES = ("weekday", "weekend")
 WINDOWS = dict(zip(PERIODS, (180, 420, 300, 540), strict=False))
 EPS = 1e-9
 
@@ -42,8 +43,8 @@ def validate_case(case):
     if case["version"] != 2 or case["distance_model"] != "weighted_graph":
         raise ValueError("Expected a version 2 weighted graph case")
     period = case["period"]
-    if period not in WINDOWS or case["day_type"] != "weekday":
-        raise ValueError("Expected a valid weekday period")
+    if period not in WINDOWS or case["day_type"] not in DAY_TYPES:
+        raise ValueError("Expected a valid weekday or weekend period")
     horizon = case["deadline_minutes"]
     positive(horizon, "deadline")
     if horizon > WINDOWS[period]:
@@ -65,6 +66,12 @@ def validate_case(case):
             raise ValueError(f"Unknown node for {station['id']}")
         integer(station["available"], "available")
         integer(station["target"], "target")
+        charging = station.get("charge_needed", 0)
+        slots = station.get("charger_slots", 0)
+        integer(charging, "charge_needed")
+        integer(slots, "charger_slots")
+        if charging > station["available"]:
+            raise ValueError(f"{station['id']}: charge_needed exceeds available stock")
     stock = sum(s["available"] for s in stations.values())
     if not 150 <= stock <= 200 or stock != sum(s["target"] for s in stations.values()):
         raise ValueError("Expected 150–200 scooters and matching stock and target totals")
@@ -150,12 +157,15 @@ def parse_routes(solution, trucks, stations):
         for stop in stops:
             if (
                 not isinstance(stop, dict)
-                or set(stop) - {"station_id", "pickup", "drop", "edge_ids"}
+                or set(stop)
+                - {"station_id", "pickup", "drop", "pickup_charge", "drop_charge", "edge_ids"}
                 or stop.get("station_id") not in stations
             ):
                 raise ValueError("Invalid stop fields or station")
             integer(stop.get("pickup", 0), "pickup")
             integer(stop.get("drop", 0), "drop")
+            integer(stop.get("pickup_charge", 0), "pickup_charge")
+            integer(stop.get("drop_charge", 0), "drop_charge")
             if "edge_ids" in stop and (
                 not isinstance(stop["edge_ids"], list)
                 or any(not isinstance(edge, str) for edge in stop["edge_ids"])
@@ -173,6 +183,7 @@ def evaluate(case, solution):
     trucks = index(case["trucks"], "truck")
     plans = parse_routes(solution, trucks, stations)
     stock = {sid: station["available"] for sid, station in stations.items()}
+    charge = {sid: station.get("charge_needed", 0) for sid, station in stations.items()}
     states = {}
     queue = []
     for tid, truck in trucks.items():
@@ -180,6 +191,7 @@ def evaluate(case, solution):
             "truck_id": tid,
             "node": truck["start_node_id"],
             "load": truck["initial_load"],
+            "charge_load": 0,
             "distance_km": 0.0,
             "minutes": 0.0,
             "edge_ids": [],
@@ -255,19 +267,33 @@ def evaluate(case, solution):
                 heappush(queue, (arrival, tid))
                 break
             pickup, drop = stop.get("pickup", 0), stop.get("drop", 0)
+            pickup_charge, drop_charge = stop.get("pickup_charge", 0), stop.get("drop_charge", 0)
+            if pickup_charge > pickup or drop_charge > drop:
+                raise ValueError(f"{tid}: charge counts exceed the transfer at {sid}")
+            if drop_charge > state["charge_load"]:
+                raise ValueError(f"{tid}: insufficient charge load at {sid}")
             if drop > state["load"] or pickup > stock[sid] + drop:
                 raise ValueError(f"{tid}: insufficient stock or load at {sid}")
+            if pickup_charge > charge[sid] + drop_charge:
+                raise ValueError(f"{tid}: insufficient charge stock at {sid}")
+            ready = stock[sid] - charge[sid] + drop - drop_charge
+            if pickup - pickup_charge > ready:
+                raise ValueError(f"{tid}: insufficient ready stock at {sid}")
             load = state["load"] - drop + pickup
             if load > trucks[tid]["capacity"]:
                 raise ValueError(f"{tid}: capacity exceeded")
             stock[sid] += drop - pickup
+            charge[sid] += drop_charge - pickup_charge
             state["load"] = load
+            state["charge_load"] += pickup_charge - drop_charge
             state["visits"].append(
                 {
                     "station_id": sid,
                     "at_minute": minute,
                     "pickup": pickup,
                     "drop": drop,
+                    "pickup_charge": pickup_charge,
+                    "drop_charge": drop_charge,
                     "load_after": load,
                     "edges_traversed": len(state["edge_ids"]),
                 }
@@ -290,16 +316,25 @@ def evaluate(case, solution):
     routes = [{key: state[key] for key in route_fields} for state in states.values()]
     target = sum(s["target"] for s in stations.values())
     unmet = sum(max(0, s["target"] - stock[sid]) for sid, s in stations.items())
+    charge_total = sum(s.get("charge_needed", 0) for s in stations.values())
+    unmet_charge = sum(
+        max(0, charge[sid] - stations[sid].get("charger_slots", 0)) for sid in stations
+    )
+    charge_coverage = 1.0 if charge_total == 0 else 1 - unmet_charge / charge_total
     return {
         "unmet_target": unmet,
         "target_coverage": 1 - unmet / target,
+        "unmet_charge": unmet_charge,
+        "charge_coverage": charge_coverage,
         "makespan_minutes": max(route["minutes"] for route in routes),
         "distance_km": sum(route["distance_km"] for route in routes),
         "vehicle_minutes": sum(route["minutes"] for route in routes),
         "reroute_count": sum(len(route["reroutes"]) for route in routes),
         "complete": unmet == 0
+        and unmet_charge == 0
         and all(not route["unserved_stops"] and route["load"] == 0 for route in routes),
         "final_stock": stock,
+        "final_charge": charge,
         "routes": routes,
     }
 
@@ -310,6 +345,7 @@ def greedy(case):
     graph = RoadGraph(case)
     stations = index(case["stations"], "station")
     balance = {sid: s["available"] - s["target"] for sid, s in stations.items()}
+    charge = {sid: s.get("charge_needed", 0) for sid, s in stations.items()}
     trucks = sorted(case["trucks"], key=lambda truck: truck["id"])
     positions = {truck["id"]: truck["start_node_id"] for truck in trucks}
     times = dict.fromkeys(positions, 0.0)
@@ -338,9 +374,15 @@ def greedy(case):
             if not candidates:
                 break
             finish, _, tid, source, count = min(candidates)
-            stops[tid].extend(
-                [{"station_id": source, "pickup": count}, {"station_id": dest, "drop": count}]
-            )
+            pickup = {"station_id": source, "pickup": count}
+            drop = {"station_id": dest, "drop": count}
+            moved = min(count, charge[source])
+            if moved:
+                pickup["pickup_charge"] = moved
+                drop["drop_charge"] = moved
+                charge[source] -= moved
+                charge[dest] += moved
+            stops[tid].extend([pickup, drop])
             balance[source] -= count
             balance[dest] += count
             times[tid] = finish
@@ -399,6 +441,8 @@ def run_suite(args):
         "complete",
         "unmet_target",
         "target_coverage",
+        "unmet_charge",
+        "charge_coverage",
         "makespan_minutes",
         "distance_km",
         "vehicle_minutes",

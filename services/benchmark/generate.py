@@ -1,4 +1,4 @@
-"""Generate reproducible synthetic weekday road graphs and reference cases."""
+"""Generate reproducible synthetic road graphs and reference cases."""
 
 import argparse
 import hashlib
@@ -6,7 +6,7 @@ import random
 from collections import Counter
 from pathlib import Path
 
-from benchmark import PERIODS, ROOT, WINDOWS, validate_case, write_json
+from benchmark import DAY_TYPES, PERIODS, ROOT, WINDOWS, validate_case, write_json
 
 LEVELS = {
     "easy": (4, 2, 2, 150, 165, 22, 1),
@@ -14,24 +14,31 @@ LEVELS = {
     "hard": (8, 8, 5, 183, 200, 66, 2),
 }
 KINDS = ("residential", "transit", "business", "leisure")
-TARGET_WEIGHTS = {
+WEEKDAY_TARGET_WEIGHTS = {
     "morning": (6, 4, 1, 1),
     "daytime": (1, 2, 6, 5),
     "evening": (2, 6, 4, 6),
     "night": (6, 1, 1, 1),
 }
+WEEKEND_TARGET_WEIGHTS = {
+    "morning": (2, 2, 1, 7),
+    "daytime": (2, 3, 1, 7),
+    "evening": (4, 3, 1, 5),
+    "night": (7, 1, 1, 2),
+}
+TARGET_WEIGHTS = {"weekday": WEEKDAY_TARGET_WEIGHTS, "weekend": WEEKEND_TARGET_WEIGHTS}
 NEXT_PERIOD = dict(zip(PERIODS, PERIODS[1:] + PERIODS[:1], strict=False))
 DEFAULT_COUNT = 1000
 TRAFFIC_SPEEDS = dict(zip(PERIODS, (24, 32, 22, 37), strict=False))
 
 
-def base(case_id, difficulty, period):
+def base(case_id, difficulty, period, day_type="weekday"):
     return {
         "version": 2,
         "id": case_id,
         "difficulty": difficulty,
         "period": period,
-        "day_type": "weekday",
+        "day_type": day_type,
         "deadline_minutes": WINDOWS[period],
         "synthetic": True,
         "distance_model": "weighted_graph",
@@ -57,10 +64,40 @@ def truck(i, node):
     return {"id": f"v{i}", "start_node_id": node, "capacity": 10, "initial_load": 0}
 
 
-def make_case(level, period, seed):
+def add_charging(stations, rng):
+    """Scatter low-battery scooters and give some stations charger capacity."""
+    receivers = [i for i, station in enumerate(stations) if station["target"] > 0]
+    if not receivers:
+        return
+    for i in rng.sample(receivers, max(1, len(receivers) // 3)):
+        stations[i]["charger_slots"] = rng.randint(3, 6)
+    capacity = sum(min(station.get("charger_slots", 0), station["target"]) for station in stations)
+    need = min(capacity, max(2, capacity // 2))
+    donors = [
+        i
+        for i, station in enumerate(stations)
+        if station["available"] > 0 and "charger_slots" not in station
+    ]
+    rng.shuffle(donors)
+    for i in donors:
+        if need <= 0:
+            break
+        take = min(need, stations[i]["available"], rng.randint(1, 3))
+        stations[i]["charge_needed"] = take
+        need -= take
+
+
+def make_case(level, period, seed, day_type="weekday", charging=False):
+    if day_type not in TARGET_WEIGHTS:
+        raise ValueError(f"Unknown day type: {day_type}")
     width, height, fleet, min_stock, max_stock, transfers, closure_count = LEVELS[level]
-    rng = random.Random(f"scooter-benchmark-v2:{level}:{period}:{seed}")
-    case = base(f"{level}_{period}_s{seed}", level, period)
+    if day_type == "weekday" and not charging:
+        rng = random.Random(f"scooter-benchmark-v2:{level}:{period}:{seed}")
+    else:
+        rng = random.Random(f"scooter-benchmark-v3:{day_type}:{charging}:{level}:{period}:{seed}")
+    prefix = level if day_type == "weekday" else f"{level}_weekend"
+    case_id = f"{prefix}_{period}_s{seed}" + ("_charging" if charging else "")
+    case = base(case_id, level, period, day_type)
     case["seed"] = seed
     ids = [f"n{i:03d}" for i in range(width * height)]
     case["nodes"] = [
@@ -96,7 +133,7 @@ def make_case(level, period, seed):
     # Intersections stay in the graph even if they have no parking station.
     parking_nodes = sorted(rng.sample(ids, len(ids) - max(1, len(ids) // 5)))
     kinds = [i % len(KINDS) for i in range(len(parking_nodes))]
-    weights = [TARGET_WEIGHTS[NEXT_PERIOD[period]][kind] for kind in kinds]
+    weights = [TARGET_WEIGHTS[day_type][NEXT_PERIOD[period]][kind] for kind in kinds]
     total = rng.randint(min_stock, max_stock)
     targets = [0] * len(parking_nodes)
     for i in rng.choices(range(len(kinds)), weights=weights, k=total):
@@ -122,6 +159,8 @@ def make_case(level, period, seed):
         )
     ]
     case["trucks"] = [truck(i, node) for i, node in enumerate(rng.sample(ids, fleet))]
+    if charging and period == "night":
+        add_charging(case["stations"], rng)
     return case
 
 
@@ -197,8 +236,10 @@ def edge_cases():
         yield case, solution, expected
 
 
-def generate(output, seeds=None, count=None):
+def generate(output, seeds=None, count=None, day_types=("weekday",), charging=False):
     output = Path(output)
+    if not day_types or any(day_type not in DAY_TYPES for day_type in day_types):
+        raise ValueError("Day types must be a nonempty subset of weekday and weekend")
     references = list(edge_cases())
     if seeds is not None:
         if count is not None:
@@ -210,12 +251,15 @@ def generate(output, seeds=None, count=None):
         ):
             raise ValueError("Seeds must be unique integers and nonempty")
         cases = [
-            make_case(level, period, seed)
+            make_case(level, period, seed, day_type, charging)
+            for day_type in day_types
             for level in LEVELS
             for period in PERIODS
             for seed in seeds
         ]
     else:
+        if tuple(day_types) != ("weekday",) or charging:
+            raise ValueError("Count mode generates weekday cases without charging only")
         count = DEFAULT_COUNT if count is None else count
         if type(count) is not int or count < len(references):
             raise ValueError(f"Count must be an integer >= {len(references)}")
@@ -245,6 +289,7 @@ def generate(output, seeds=None, count=None):
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                 "difficulty": case["difficulty"],
                 "period": case["period"],
+                "day_type": case["day_type"],
                 "stations": len(case["stations"]),
                 "edges": len(case["edges"]),
                 "trucks": len(case["trucks"]),
@@ -272,11 +317,26 @@ def main():
         "--count", type=int, help="Total including nine references (default 1000)"
     )
     selection.add_argument(
-        "--seeds", type=int, nargs="+", help="Twelve scenarios per seed plus nine references"
+        "--seeds",
+        type=int,
+        nargs="+",
+        help="Twelve scenarios per day type and seed plus nine references",
+    )
+    parser.add_argument(
+        "--day-types",
+        nargs="+",
+        choices=DAY_TYPES,
+        default=["weekday"],
+        help="Demand profiles to emit",
+    )
+    parser.add_argument(
+        "--charging",
+        action="store_true",
+        help="Add low-battery scooters and chargers to night cases",
     )
     args = parser.parse_args()
     try:
-        generate(args.output, args.seeds, args.count)
+        generate(args.output, args.seeds, args.count, tuple(args.day_types), args.charging)
     except ValueError as error:
         parser.error(str(error))
 
